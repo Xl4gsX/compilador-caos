@@ -17,6 +17,16 @@ programa.c
 programa
 programa.exe
 
+# Entorno y credenciales
+.env
+.env.*
+*.env
+secrets.*
+*.pem
+*.key
+*.p12
+*.pfx
+
 # Sistema / IDE
 .DS_Store
 Thumbs.db
