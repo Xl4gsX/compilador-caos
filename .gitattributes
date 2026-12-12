@@ -1,0 +1,5 @@
+# Normaliza finales de linea a LF para todos los archivos de texto
+* text=auto eol=lf
+
+# Archivos binarios
+*.pdf binary

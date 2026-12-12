@@ -1,0 +1,26 @@
+# Archivos generados por JavaCC
+Caos.java
+CaosConstants.java
+CaosTokenManager.java
+ParseException.java
+SimpleCharStream.java
+Token.java
+TokenMgrError.java
+
+# Compilados de Java
+*.class
+
+# Salidas del compilador
+Orden.gci
+Orden_opt.gci
+programa.c
+programa
+programa.exe
+
+# Sistema / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.log

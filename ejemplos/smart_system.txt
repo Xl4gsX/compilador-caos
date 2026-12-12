@@ -1,0 +1,49 @@
+func calcularVoltaje(Int luz, Int resistencia) : Int {
+    Int voltaje = (luz * 10) / resistencia;
+    return voltaje;
+}
+
+Begin
+    Int luzSensor = 0;
+    Int resVoltaje = 0;
+    Boolean ledEncendido = false;
+
+    Vector historialLuces [3] = [0, 0, 0];
+    Matriz logRutas [2][2] = [ [1, 2], [3, 4] ];
+
+    Mostrar("--- Smart System 2026 ---");
+    Mostrar("Ingresa el nivel del fotorresistor (0-100): ");
+    Leer(luzSensor);
+
+    resVoltaje = calcularVoltaje(luzSensor, 10);
+
+    if (resVoltaje < 20 && ledEncendido == false) {
+        Mostrar("Poca luz en la ruta. Encendiendo LED principal...");
+        ledEncendido = true;
+    } else {
+        Mostrar("Luz solar suficiente. LED apagado.");
+    }
+
+    switch(resVoltaje) {
+        case 10:
+            Mostrar("Alerta: Voltaje crítico en el circuito.");
+            break;
+        case 50:
+            Mostrar("Voltaje del sistema estable.");
+            break;
+        default:
+            Mostrar("Voltaje operando con normalidad.");
+    }
+
+    Mostrar("Guardando historial del fotodiodo en memoria...");
+    for (Int i = 0; i < 3; i++) {
+        historialLuces[i] = resVoltaje + i;
+    }
+
+    Int contador = 0;
+    do {
+        Mostrar("Registro en memoria: ", historialLuces[contador]);
+        contador++;
+    } while (contador < 3);
+
+End;

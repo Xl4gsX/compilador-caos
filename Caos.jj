@@ -1,0 +1,2333 @@
+options {
+    STATIC = false;
+    UNICODE_INPUT = true;
+}
+
+PARSER_BEGIN(Caos)
+import java.io.*;
+import java.util.*;
+import java.util.LinkedHashSet;
+
+public class Caos {
+
+    // ===================================================================================
+    //                  Generación de Código Intermedio (GCI)
+    // ===================================================================================
+
+    public static class Cuadrupla {
+        public String op;
+        public String arg1;
+        public String arg2;
+        public String resultado;
+
+        public Cuadrupla(String op, String arg1, String arg2, String resultado) {
+            this.op = op;
+            this.arg1 = arg1;
+            this.arg2 = arg2;
+            this.resultado = resultado;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Cuadrupla)) return false;
+            Cuadrupla c = (Cuadrupla) o;
+            return igualCampo(op, c.op) && igualCampo(arg1, c.arg1)
+                && igualCampo(arg2, c.arg2) && igualCampo(resultado, c.resultado);
+        }
+
+        private boolean igualCampo(String a, String b) {
+            if (a == null && b == null) return true;
+            if (a == null || b == null) return false;
+            return a.equals(b);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = op != null ? op.hashCode() : 0;
+            h = 31 * h + (arg1 != null ? arg1.hashCode() : 0);
+            h = 31 * h + (arg2 != null ? arg2.hashCode() : 0);
+            h = 31 * h + (resultado != null ? resultado.hashCode() : 0);
+            return h;
+        }
+    }
+
+    public static class GenCodigo {
+        private final List<Cuadrupla> codigo = new ArrayList<>();
+        private int contTemp = 0;
+        private int contLabel = 0;
+
+        public String nuevoTemp() { return "t" + contTemp++; }
+        public String nuevaEtiqueta() { return "L" + contLabel++; }
+
+        public void emitir(String op, String arg1, String arg2, String resultado) {
+            codigo.add(new Cuadrupla(op, arg1, arg2, resultado));
+        }
+
+        public void emitirEtiqueta(String etiqueta) {
+            codigo.add(new Cuadrupla("LABEL", etiqueta, null, null));
+        }
+
+        public String ultimoTemp() {
+            return contTemp > 0 ? "t" + (contTemp - 1) : "_";
+        }
+
+        public List<Cuadrupla> getCodigo() { return codigo; }
+
+        private String repetir(String cadena, int veces) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < veces; i++) sb.append(cadena);
+            return sb.toString();
+        }
+
+        // ===================================================================================
+        //                        OPTIMIZADOR DE CÓDIGO
+        // ===================================================================================
+
+        public List<Cuadrupla> optimizar(List<Cuadrupla> entrada) {
+            List<Cuadrupla> resultado = new ArrayList<>(entrada);
+            resultado = reordenamientoCodigoGlobal(resultado);
+            boolean cambio;
+            ultimasIteraciones = 0;
+            do {
+                cambio = false;
+                List<Cuadrupla> antes = copiar(resultado);
+                resultado = plegadoConstantesGlobal(resultado);
+                ultimasIteraciones++;
+                if (!iguales(antes, resultado)) cambio = true;
+            } while (cambio && ultimasIteraciones < 10);
+            return resultado;
+        }
+
+        private int ultimasIteraciones = 0;
+
+        private List<Cuadrupla> copiar(List<Cuadrupla> lista) {
+            List<Cuadrupla> copia = new ArrayList<>();
+            for (Cuadrupla c : lista) copia.add(new Cuadrupla(c.op, c.arg1, c.arg2, c.resultado));
+            return copia;
+        }
+
+        private boolean iguales(List<Cuadrupla> a, List<Cuadrupla> b) {
+            return a.equals(b);
+        }
+
+        private List<Cuadrupla> plegarConstantes(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                if (c.arg1 != null && c.arg2 != null && esNumero(c.arg1) && esNumero(c.arg2)) {
+                    Double v1 = Double.parseDouble(c.arg1);
+                    Double v2 = Double.parseDouble(c.arg2);
+                    Double val = null;
+                    switch (c.op) {
+                        case "+":  val = v1 + v2; break;
+                        case "-":  val = v1 - v2; break;
+                        case "*":  val = v1 * v2; break;
+                        case "/":  if (v2 != 0) val = v1 / v2; break;
+                        case "%":  if (v2 != 0) val = v1 % v2; break;
+                        case "**": val = Math.pow(v1, v2); break;
+                    }
+                    if (val != null) {
+                        String strVal = (val == Math.floor(val)) ? String.valueOf(val.longValue()) : String.valueOf(val);
+                        res.add(new Cuadrupla(":=", strVal, null, c.resultado));
+                        continue;
+                    }
+                }
+                res.add(c);
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> reordenamientoCodigoGlobal(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>(lista);
+            boolean cambio;
+            do {
+                cambio = false;
+                for (int i = 1; i < res.size(); i++) {
+                    Cuadrupla superior = res.get(i - 1);
+                    Cuadrupla actual = res.get(i);
+                    boolean actualEsConstante = ":=".equals(actual.op) && actual.arg1 != null && esNumero(actual.arg1) && actual.arg2 == null;
+                    boolean barreraControl = "LABEL".equals(superior.op) || "IF_FALSE".equals(superior.op) || "GOTO".equals(superior.op) || "CALL".equals(superior.op) || "RETURN".equals(superior.op) || "READ".equals(superior.op);
+                    boolean dependenciaDatos = (superior.resultado != null && superior.resultado.equals(actual.resultado)) || (superior.arg1 != null && superior.arg1.equals(actual.resultado)) || (superior.arg2 != null && superior.arg2.equals(actual.resultado));
+                    boolean supEsConstante = ":=".equals(superior.op) && superior.arg1 != null && esNumero(superior.arg1) && superior.arg2 == null;
+                    if (actualEsConstante && !barreraControl && !dependenciaDatos && !supEsConstante) {
+                        res.set(i - 1, actual);
+                        res.set(i, superior);
+                        cambio = true;
+                    }
+                }
+            } while (cambio);
+            return res;
+        }
+
+        private List<Cuadrupla> plegadoConstantesGlobal(List<Cuadrupla> lista) {
+            List<Cuadrupla> actual = new ArrayList<>(lista);
+            boolean cambio;
+            do {
+                cambio = false;
+                List<Cuadrupla> antes = copiar(actual);
+                actual = propagarConstantes(actual);
+                actual = plegarConstantes(actual);
+                if (!iguales(antes, actual)) cambio = true;
+            } while (cambio);
+            return actual;
+        }
+
+        private List<Cuadrupla> propagarConstantes(List<Cuadrupla> lista) {
+            Map<String, String> constantes = new HashMap<>();
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                String a1 = (c.arg1 != null && constantes.containsKey(c.arg1)) ? constantes.get(c.arg1) : c.arg1;
+                String a2 = (c.arg2 != null && constantes.containsKey(c.arg2)) ? constantes.get(c.arg2) : c.arg2;
+                Cuadrupla nueva = new Cuadrupla(c.op, a1, a2, c.resultado);
+                res.add(nueva);
+                if (":=".equals(c.op) && c.resultado != null && a1 != null && esNumero(a1)) {
+                    constantes.put(c.resultado, a1);
+                } else if (c.resultado != null) {
+                    constantes.remove(c.resultado);
+                }
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> eliminarSubexpresionesComunes(List<Cuadrupla> lista) {
+            Map<String, String> exprs = new HashMap<>();
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                if (c.op != null && c.arg1 != null && c.arg2 != null && c.resultado != null
+                    && !c.op.equals(":=") && !c.op.equals("LABEL") && !c.op.equals("IF_FALSE")
+                    && !c.op.equals("GOTO") && !c.op.equals("CALL") && !c.op.equals("READ") && !c.op.equals("WRITE")) {
+                    String a1 = c.arg1, a2 = c.arg2;
+                    if ((c.op.equals("+") || c.op.equals("*") || c.op.equals("==")) && a1.compareTo(a2) > 0) {
+                        String tmp = a1; a1 = a2; a2 = tmp;
+                    }
+                    String clave = c.op + "|" + a1 + "|" + a2;
+                    if (exprs.containsKey(clave)) {
+                        res.add(new Cuadrupla(":=", exprs.get(clave), null, c.resultado));
+                        continue;
+                    } else {
+                        exprs.put(clave, c.resultado);
+                    }
+                } else if (c.resultado != null && c.op != null && !c.op.equals(":=")) {
+                    final String res_ = c.resultado;
+                    java.util.Iterator<java.util.Map.Entry<String,String>> it = exprs.entrySet().iterator();
+                    while (it.hasNext()) {
+                        String k = it.next().getKey();
+                        if (k.contains("|" + res_ + "|") || k.endsWith("|" + res_)) it.remove();
+                    }
+                }
+                res.add(c);
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> moverInvariantesDelCiclo(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>(lista);
+            boolean cambio = true;
+            while (cambio) {
+                cambio = false;
+                int inicioWhile = -1;
+                String etFin = null;
+                for (int i = 0; i < res.size(); i++) {
+                    Cuadrupla c = res.get(i);
+                    if ("LABEL".equals(c.op) && i + 1 < res.size()) {
+                        inicioWhile = i;
+                        for (int j = i + 1; j < res.size(); j++) {
+                            if ("IF_FALSE".equals(res.get(j).op)) { etFin = res.get(j).arg2; break; }
+                            if ("LABEL".equals(res.get(j).op)) break;
+                        }
+                        if (etFin == null) continue;
+                        int finCiclo = -1;
+                        for (int j = i + 1; j < res.size(); j++) {
+                            if ("LABEL".equals(res.get(j).op) && etFin.equals(res.get(j).arg1)) { finCiclo = j; break; }
+                        }
+                        if (finCiclo == -1) continue;
+                        Set<String> modificadas = new HashSet<>();
+                        for (int j = i + 1; j < finCiclo; j++) {
+                            if (res.get(j).resultado != null) modificadas.add(res.get(j).resultado);
+                        }
+                        for (int j = i + 1; j < finCiclo; j++) {
+                            Cuadrupla inv = res.get(j);
+                            if (":=".equals(inv.op) && inv.arg2 == null && inv.arg1 != null
+                                && !modificadas.contains(inv.arg1) && !esNumero(inv.arg1)
+                                && inv.resultado != null && inv.resultado.startsWith("t")) {
+                                boolean seguro = true;
+                                for (int k = j + 1; k < finCiclo; k++) {
+                                    if (inv.resultado.equals(res.get(k).resultado)) { seguro = false; break; }
+                                }
+                                if (seguro) {
+                                    res.remove(j);
+                                    res.add(inicioWhile, inv);
+                                    cambio = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (cambio) break;
+                    }
+                }
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> reducirPotencia(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                String varOp = null;
+                double multiplier = 0;
+                if ("*".equals(c.op) && c.arg2 != null && esNumero(c.arg2)) {
+                    varOp = c.arg1; multiplier = Double.parseDouble(c.arg2);
+                } else if ("*".equals(c.op) && c.arg1 != null && esNumero(c.arg1)) {
+                    varOp = c.arg2; multiplier = Double.parseDouble(c.arg1);
+                }
+                if (varOp != null && multiplier > 0) {
+                    if (multiplier == 2.0) { res.add(new Cuadrupla("+", varOp, varOp, c.resultado)); continue; }
+                    else if (esPotenciaDeDos(multiplier)) {
+                        int veces = (int) multiplier;
+                        String tempAnt = varOp, tempRes = c.resultado;
+                        if (veces <= 16) {
+                            for (int k = 1; k < veces; k++) {
+                                String siguiente = (k == veces - 1) ? tempRes : ("_sr" + k + "_" + c.resultado);
+                                res.add(new Cuadrupla("+", tempAnt, varOp, siguiente));
+                                tempAnt = siguiente;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                res.add(c);
+            }
+            return res;
+        }
+
+        private boolean esPotenciaDeDos(double v) {
+            if (v <= 0) return false;
+            long n = (long) v;
+            return v == n && (n & (n - 1)) == 0;
+        }
+
+        private List<Cuadrupla> simplificarAlgebra(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                boolean simplificada = false;
+                if (c.arg1 != null && c.arg2 != null) {
+                    switch (c.op) {
+                        case "+":
+                            if ("0".equals(c.arg2)) { res.add(new Cuadrupla(":=", c.arg1, null, c.resultado)); simplificada = true; }
+                            else if ("0".equals(c.arg1)) { res.add(new Cuadrupla(":=", c.arg2, null, c.resultado)); simplificada = true; }
+                            break;
+                        case "-":
+                            if ("0".equals(c.arg2)) { res.add(new Cuadrupla(":=", c.arg1, null, c.resultado)); simplificada = true; }
+                            break;
+                        case "*":
+                            if ("1".equals(c.arg2)) { res.add(new Cuadrupla(":=", c.arg1, null, c.resultado)); simplificada = true; }
+                            else if ("1".equals(c.arg1)) { res.add(new Cuadrupla(":=", c.arg2, null, c.resultado)); simplificada = true; }
+                            else if ("0".equals(c.arg2) || "0".equals(c.arg1)) { res.add(new Cuadrupla(":=", "0", null, c.resultado)); simplificada = true; }
+                            break;
+                        case "/":
+                            if ("1".equals(c.arg2)) { res.add(new Cuadrupla(":=", c.arg1, null, c.resultado)); simplificada = true; }
+                            break;
+                    }
+                }
+                if (!simplificada) res.add(c);
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> eliminarCodigoMuerto(List<Cuadrupla> lista) {
+            Set<String> usados = new HashSet<>();
+            for (Cuadrupla c : lista) {
+                if (c.arg1 != null) usados.add(c.arg1);
+                if (c.arg2 != null) usados.add(c.arg2);
+            }
+            List<Cuadrupla> res = new ArrayList<>();
+            for (Cuadrupla c : lista) {
+                boolean esTemp = c.resultado != null && c.resultado.startsWith("t");
+                boolean usada  = usados.contains(c.resultado);
+                boolean esSalto = "GOTO".equals(c.op) || "IF_FALSE".equals(c.op) || "LABEL".equals(c.op)
+                               || "READ".equals(c.op) || "WRITE".equals(c.op) || "CALL".equals(c.op);
+                if (esTemp && !usada && !esSalto) continue;
+                res.add(c);
+            }
+            return res;
+        }
+
+        private List<Cuadrupla> optimizacionMirilla(List<Cuadrupla> lista) {
+            List<Cuadrupla> res = new ArrayList<>(lista);
+            boolean cambio = true;
+            while (cambio) {
+                cambio = false;
+                for (int i = 0; i < res.size(); i++) {
+                    Cuadrupla a = res.get(i);
+                    if (":=".equals(a.op) && a.arg1 != null && a.arg2 == null
+                        && a.resultado != null && a.resultado.equals(a.arg1)) {
+                        res.remove(i); cambio = true; break;
+                    }
+                }
+                if (cambio) continue;
+                for (int i = 0; i < res.size() - 1; i++) {
+                    Cuadrupla a = res.get(i);
+                    Cuadrupla b = res.get(i + 1);
+                    if (":=".equals(a.op) && ":=".equals(b.op)
+                        && a.resultado != null && a.resultado.equals(b.arg1)
+                        && b.arg2 == null && a.resultado.startsWith("t")
+                        && !esUsadoDespues(res, i + 2, a.resultado)) {
+                        res.set(i, new Cuadrupla(":=", a.arg1, null, b.resultado));
+                        res.remove(i + 1); cambio = true; break;
+                    }
+                    if ("GOTO".equals(a.op) && "LABEL".equals(b.op)
+                        && a.arg1 != null && a.arg1.equals(b.arg1)) {
+                        res.remove(i); cambio = true; break;
+                    }
+                    if ("IF_FALSE".equals(a.op) && "GOTO".equals(b.op)
+                        && a.arg2 != null && a.arg2.equals(b.arg1)) {
+                        res.remove(i + 1); cambio = true; break;
+                    }
+                }
+            }
+            return res;
+        }
+
+        private boolean esUsadoDespues(List<Cuadrupla> lista, int desde, String temp) {
+            for (int i = desde; i < lista.size(); i++) {
+                Cuadrupla c = lista.get(i);
+                if (temp.equals(c.arg1) || temp.equals(c.arg2)) return true;
+            }
+            return false;
+        }
+
+        private boolean esNumero(String s) {
+            if (s == null) return false;
+            try { Double.parseDouble(s); return true; } catch (NumberFormatException e) { return false; }
+        }
+
+        // ===================================================================================
+        //                        FIN OPTIMIZADOR
+        // ===================================================================================
+
+        public void procesarTablaDinamica(String nombreArchivo) {
+            generarArchivo(codigo, nombreArchivo, "Código Intermedio");
+        }
+
+        public void procesarTablaOptimizada(String nombreArchivo) {
+            List<Cuadrupla> optimizado = optimizar(new ArrayList<>(codigo));
+            generarArchivo(optimizado, nombreArchivo, "Código Intermedio Optimizado");
+            int eliminadas = codigo.size() - optimizado.size();
+            double porcentaje = codigo.size() > 0 ? (eliminadas * 100.0 / codigo.size()) : 0;
+            System.out.println("\n Optimización completada (iterativa hasta punto fijo):");
+            System.out.println("──────────────────────────────────────────────────");
+            System.out.println("   Instrucciones originales : " + codigo.size());
+            System.out.println("   Instrucciones optimizadas: " + optimizado.size());
+            System.out.println("   Instrucciones eliminadas : " + eliminadas);
+            System.out.printf ("   Reducción                : %.1f%%%n", porcentaje);
+            System.out.println("   Iteraciones hasta p.fijo : " + ultimasIteraciones);
+            System.out.println("   Técnicas aplicadas       : Reordenamiento de Código Global \n                              Plegado de Constantes Global");
+            System.out.println("   Archivo generado         : " + nombreArchivo);
+            System.out.println("──────────────────────────────────────────────────");
+        }
+
+        private void generarArchivo(List<Cuadrupla> lista, String nombreArchivo, String titulo) {
+            int wNum = Math.max(String.valueOf(lista.size()).length(), 3);
+            int wOp = 13, wArg1 = 16, wArg2 = 19, wRes = 6;
+            for (Cuadrupla c : lista) {
+                if (c.op != null)        wOp   = Math.max(wOp,   c.op.length());
+                if (c.arg1 != null)      wArg1 = Math.max(wArg1, c.arg1.length());
+                if (c.arg2 != null)      wArg2 = Math.max(wArg2, c.arg2.length());
+                if (c.resultado != null) wRes  = Math.max(wRes,  c.resultado.length());
+            }
+            String lineaSep    = "|" + repetir("=", wNum+2) + "|" + repetir("=", wOp+2) + "|" + repetir("=", wArg1+2) + "|" + repetir("=", wArg2+2) + "|" + repetir("=", wRes+2) + "|";
+            String lineaCierre = "|" + repetir("_", wNum+2) + "|" + repetir("_", wOp+2) + "|" + repetir("_", wArg1+2) + "|" + repetir("_", wArg2+2) + "|" + repetir("_", wRes+2) + "|";
+            int anchoTotal = wNum + wOp + wArg1 + wArg2 + wRes + 14;
+            int pIzq = (anchoTotal - titulo.length()) / 2;
+            int pDer = anchoTotal - titulo.length() - pIzq;
+            String lineaTecho  = "|" + repetir("=", anchoTotal) + "|";
+            String lineaTitulo = "|" + repetir(" ", pIzq) + titulo + repetir(" ", pDer) + "|";
+            String formato     = "| %-" + wNum + "s | %-" + wOp + "s | %-" + wArg1 + "s | %-" + wArg2 + "s | %-" + wRes + "s |%n";
+            StringBuilder tabla = new StringBuilder();
+            tabla.append("\n").append(lineaTecho).append("\n");
+            tabla.append(lineaTitulo).append("\n");
+            tabla.append(lineaSep).append("\n");
+            tabla.append(String.format(formato, "#", "OP", "ARG1", "ARG2", "RES"));
+            tabla.append(lineaSep).append("\n");
+            for (int i = 0; i < lista.size(); i++) {
+                Cuadrupla c = lista.get(i);
+                if ("LABEL".equals(c.op)) {
+                    tabla.append(String.format(formato, String.valueOf(i), c.op, c.arg1 != null ? c.arg1 : "-", "-", "-"));
+                } else {
+                    tabla.append(String.format(formato, String.valueOf(i), c.op,
+                        c.arg1 != null ? c.arg1 : "-",
+                        c.arg2 != null ? c.arg2 : "-",
+                        c.resultado != null ? c.resultado : "-"));
+                }
+            }
+            tabla.append(lineaCierre).append("\n");
+            try (java.io.PrintWriter writer = new java.io.PrintWriter(new java.io.FileWriter(nombreArchivo))) {
+                writer.print(tabla.toString());
+            } catch (java.io.IOException e) {
+                System.err.println("Error. No se pudo guardar el archivo: " + e.getMessage());
+            }
+        }
+    }
+
+    public static GenCodigo gen = new GenCodigo();
+
+    // ===================================================================================
+    //                       FIN GCI
+    // ===================================================================================
+
+    // ===================================================================================
+    //                    GENERACIÓN DE CÓDIGO OBJETO (Jasmin/JVM)
+    // ===================================================================================
+
+
+    // ===================================================================================
+    //                    GENERACION DE CODIGO C (GCC/MinGW)
+    // ===================================================================================
+    public static class GenCodigoC {
+        private Set<String> strVars = new LinkedHashSet<>();
+        private Set<String> intVars = new LinkedHashSet<>();
+
+        private boolean esString(String val) { return val != null && val.startsWith("\""); }
+        private boolean esNumero(String val) {
+            if (val == null) return false;
+            try { Double.parseDouble(val); return true; } catch (NumberFormatException e) { return false; }
+        }
+        private boolean esStringTemp(String val, List<Cuadrupla> lista) {
+            if (val == null) return false;
+            if (esString(val)) return true;
+            for (int k = lista.size()-1; k >= 0; k--) {
+                Cuadrupla c = lista.get(k);
+                if (val.equals(c.resultado) && ":=".equals(c.op))
+                    return esString(c.arg1) || esStringTemp(c.arg1, lista.subList(0, k));
+            }
+            return false;
+        }
+        private String resolverValor(String val, List<Cuadrupla> lista, int hasta) {
+            if (val == null) return val;
+            if (!val.startsWith("t")) return val;
+            for (int k = hasta-1; k >= 0; k--) {
+                Cuadrupla c = lista.get(k);
+                if (val.equals(c.resultado)) {
+                    if (":=".equals(c.op)) return resolverValor(c.arg1, lista, k);
+                    return val;
+                }
+            }
+            return val;
+        }
+
+        public void generarC(List<Cuadrupla> lista, String nombreArchivo) {
+            // Primera pasada: clasificar todas las variables y temporales
+            for (int i = 0; i < lista.size(); i++) {
+                Cuadrupla c = lista.get(i);
+                if (c.resultado != null && !c.resultado.equals("-")) {
+                    if (esString(c.arg1) || esStringTemp(c.arg1, lista.subList(0, i)))
+                        strVars.add(c.resultado);
+                    else
+                        intVars.add(c.resultado);
+                }
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("/*\n * programa.c  generado por Caos\n");
+            sb.append(" * Compilar:  gcc -Wall programa.c -o programa\n */\n\n");
+            sb.append("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\nint main() {\n\n");
+            // Declarar todas las variables (incluyendo temporales)
+            Set<String> declaradas = new LinkedHashSet<>();
+            for (String v : intVars) {
+                if (!strVars.contains(v) && !declaradas.contains(v)) {
+                    sb.append("    int ").append(v).append(" = 0;\n");
+                    declaradas.add(v);
+                }
+            }
+            for (String v : strVars) {
+                if (!declaradas.contains(v)) {
+                    sb.append("    char ").append(v).append("[512] = \"\";\n");
+                    declaradas.add(v);
+                }
+            }
+            sb.append("\n");
+
+            for (int i = 0; i < lista.size(); i++) {
+                Cuadrupla c = lista.get(i);
+                switch (c.op) {
+                    case ":=": {
+                        String val = c.arg1, res = c.resultado;
+                        if (esString(val)) {
+                            String cont = val.substring(1, val.length()-1).replace("\\", "\\\\").replace("\"", "\\\"");
+                            sb.append("    strcpy(").append(res).append(", \"").append(cont).append("\");\n");
+                        } else if (esNumero(val)) {
+                            sb.append("    ").append(res).append(" = ").append((int)Double.parseDouble(val)).append(";\n");
+                        } else {
+                            if (strVars.contains(val)) sb.append("    strcpy(").append(res).append(", ").append(val).append(");\n");
+                            else sb.append("    ").append(res).append(" = ").append(val).append(";\n");
+                        }
+                        break;
+                    }
+                    case "+": case "-": case "*": case "/": case "%":
+                        sb.append("    ").append(c.resultado).append(" = ").append(c.arg1)
+                          .append(" ").append(c.op).append(" ").append(c.arg2).append(";\n"); break;
+                    case "**":
+                        sb.append("    ").append(c.resultado).append(" = (int)pow((double)")
+                          .append(c.arg1).append(", (double)").append(c.arg2).append(");\n"); break;
+                    case "<=": case ">=": case "<": case ">": case "==": case "=/=": {
+                        String op = c.op.equals("=/=") ? "!=" : c.op;
+                        sb.append("    ").append(c.resultado).append(" = (").append(c.arg1)
+                          .append(" ").append(op).append(" ").append(c.arg2).append(");\n"); break;
+                    }
+                    case "IF_FALSE":
+                        sb.append("    if (!").append(c.arg1).append(") goto ").append(c.arg2).append(";\n"); break;
+                    case "GOTO":
+                        sb.append("    goto ").append(c.arg1).append(";\n"); break;
+                    case "LABEL":
+                        sb.append(c.arg1).append(":\n"); break;
+                    case "WRITE": {
+                        // Recolectar WRITEs consecutivos saltando := intermedios de copia
+                        List<String> valores = new ArrayList<>();
+                        int j = i;
+                        while (j < lista.size()) {
+                            String op2 = lista.get(j).op;
+                            if ("WRITE".equals(op2)) {
+                                valores.add(lista.get(j).arg1); j++;
+                            } else if (":=".equals(op2) && lista.get(j).resultado != null
+                                    && j+1 < lista.size()
+                                    && "WRITE".equals(lista.get(j+1).op)
+                                    && lista.get(j).resultado.equals(lista.get(j+1).arg1)) {
+                                j++;
+                            } else break;
+                        }
+                        StringBuilder fmt = new StringBuilder("\"");
+                        StringBuilder args = new StringBuilder();
+                        for (String wval : valores) {
+                            // Clasificar usando el temporal original (no el resuelto)
+                            boolean wEsStr = esStringTemp(wval, lista);
+                            String wreal = resolverValor(wval, lista, lista.size());
+                            if (esString(wreal)) {
+                                // Literal string: directo en el formato
+                                String cont = wreal.substring(1, wreal.length()-1)
+                                    .replace("\\", "\\\\").replace("\"", "\\\"");
+                                fmt.append(cont);
+                            } else if (wEsStr) {
+                                fmt.append("%s");
+                                if (args.length() > 0) args.append(", ");
+                                args.append(wreal);
+                            } else {
+                                fmt.append("%d");
+                                if (args.length() > 0) args.append(", ");
+                                args.append(wreal);
+                            }
+                        }
+                        fmt.append("\\n\"");
+                        sb.append("    printf(").append(fmt);
+                        if (args.length() > 0) sb.append(", ").append(args);
+                        sb.append(");\n");
+                        i = j - 1; break;
+                    }
+                    case "READ":
+                        sb.append("    scanf(\"%d\", &").append(c.resultado).append(");\n"); break;
+                    default:
+                        sb.append("    /* [no impl] ").append(c.op).append(" */\n"); break;
+                }
+            }
+            sb.append("\n    return 0;\n}\n");
+            try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter(nombreArchivo))) {
+                pw.print(sb.toString());
+                System.out.println("\n Codigo C generado: " + nombreArchivo);
+                System.out.println("--------------------------------------------------");
+                System.out.println("   gcc -Wall " + nombreArchivo + " -o programa");
+                System.out.println("   programa.exe");
+                System.out.println("--------------------------------------------------");
+            } catch (java.io.IOException e) { System.err.println("Error: " + e.getMessage()); }
+        }
+    }
+
+    public static class GenCodigoObjeto {
+        private boolean esStringGCO(String val) { return val != null && val.startsWith("\""); }
+        private boolean esStringTempGCO(String val, List<Cuadrupla> lista) {
+            if (val == null) return false;
+            if (esStringGCO(val)) return true;
+            for (int k = lista.size()-1; k >= 0; k--) {
+                Cuadrupla c = lista.get(k);
+                if (val.equals(c.resultado) && ":=".equals(c.op))
+                    return esStringGCO(c.arg1) || esStringTempGCO(c.arg1, lista.subList(0, k));
+            }
+            return false;
+        }
+        private String resolverValor(String val, List<Cuadrupla> lista, int hasta) {
+            if (val == null) return val;
+            if (!val.startsWith("t")) return val;
+            for (int k = hasta-1; k >= 0; k--) {
+                Cuadrupla c = lista.get(k);
+                if (val.equals(c.resultado)) {
+                    if (":=".equals(c.op)) return resolverValor(c.arg1, lista, k);
+                    return val;
+                }
+            }
+            return val;
+        }
+
+
+
+        private Map<String, Integer> variables = new LinkedHashMap<>();
+        private int contadorVar = 1; // 0 reservado para args
+
+        private int obtenerIndice(String nombre) {
+            if (!variables.containsKey(nombre)) {
+                variables.put(nombre, contadorVar++);
+            }
+            return variables.get(nombre);
+        }
+
+        private boolean esString(String val) {
+            return val != null && val.startsWith("\"");
+        }
+
+        private boolean esNumero(String val) {
+            if (val == null) return false;
+            try { Double.parseDouble(val); return true; }
+            catch (NumberFormatException e) { return false; }
+        }
+
+        private boolean esBooleano(String val) {
+            return "true".equals(val) || "false".equals(val);
+        }
+
+        // Determina si un temporal o variable contiene un String rastreando hacia atrás
+        private boolean esStringTemp(String val, List<Cuadrupla> lista) {
+            if (val == null) return false;
+            if (esString(val)) return true;
+            for (int i = lista.size() - 1; i >= 0; i--) {
+                Cuadrupla c = lista.get(i);
+                if (val.equals(c.resultado) && ":=".equals(c.op)) {
+                    return esString(c.arg1) || esStringTemp(c.arg1, lista.subList(0, i));
+                }
+            }
+            return false;
+        }
+
+        public void generarJasmin(List<Cuadrupla> lista, String nombreArchivo) {
+            StringBuilder sb = new StringBuilder();
+
+            // Encabezado Jasmin
+            sb.append(".class public Programa\n");
+            sb.append(".super java/lang/Object\n\n");
+
+            // Constructor por defecto
+            sb.append(".method public <init>()V\n");
+            sb.append("    aload_0\n");
+            sb.append("    invokespecial java/lang/Object/<init>()V\n");
+            sb.append("    return\n");
+            sb.append(".end method\n\n");
+
+            // Método main
+            sb.append(".method public static main([Ljava/lang/String;)V\n");
+            sb.append("    .limit stack 30\n");
+            sb.append("    .limit locals 30\n\n");
+
+            // Primera pasada: registrar variables reales (no temporales)
+            for (Cuadrupla c : lista) {
+                if (c.resultado != null && !c.resultado.startsWith("t") && !c.resultado.equals("-")) {
+                    obtenerIndice(c.resultado);
+                }
+            }
+            // Registrar temporales
+            for (Cuadrupla c : lista) {
+                if (c.resultado != null && c.resultado.startsWith("t")) {
+                    obtenerIndice(c.resultado);
+                }
+            }
+
+            // Inicializar Scanner si hay READ
+            boolean necesitaScanner = false;
+            for (Cuadrupla c : lista) {
+                if ("READ".equals(c.op)) { necesitaScanner = true; break; }
+            }
+            if (necesitaScanner) {
+                int idxScanner = contadorVar++;
+                variables.put("__scanner__", idxScanner);
+                sb.append("    ; Inicializar Scanner\n");
+                sb.append("    new java/util/Scanner\n");
+                sb.append("    dup\n");
+                sb.append("    getstatic java/lang/System/in Ljava/io/InputStream;\n");
+                sb.append("    invokespecial java/util/Scanner/<init>(Ljava/io/InputStream;)V\n");
+                sb.append("    astore ").append(idxScanner).append("\n\n");
+            }
+
+            // Segunda pasada: generar instrucciones Jasmin
+            for (int i = 0; i < lista.size(); i++) {
+                Cuadrupla c = lista.get(i);
+
+                switch (c.op) {
+
+                    case ":=": {
+                        String val = c.arg1;
+                        int idx = obtenerIndice(c.resultado);
+                        if (esString(val)) {
+                            String contenido = val.substring(1, val.length() - 1)
+                                .replace("\\", "\\\\")
+                                .replace("\"", "\\\"");
+                            sb.append("    ldc \"").append(contenido).append("\"\n");
+                            sb.append("    astore ").append(idx).append("\n");
+                        } else if (esBooleano(val)) {
+                            sb.append("    ldc \"").append(val).append("\"\n");
+                            sb.append("    astore ").append(idx).append("\n");
+                        } else if (esNumero(val)) {
+                            double d = Double.parseDouble(val);
+                            if (val.contains(".")) {
+                                sb.append("    ldc2_w ").append(d).append("\n");
+                                sb.append("    d2i\n");
+                                sb.append("    istore ").append(idx).append("\n");
+                            } else {
+                                sb.append("    ldc ").append((int) d).append("\n");
+                                sb.append("    istore ").append(idx).append("\n");
+                            }
+                        } else {
+                            // Variable o temporal
+                            if (esStringTemp(val, lista.subList(0, i))) {
+                                int idxOrigen = obtenerIndice(val);
+                                sb.append("    aload ").append(idxOrigen).append("\n");
+                                sb.append("    astore ").append(idx).append("\n");
+                            } else {
+                                int idxOrigen = obtenerIndice(val);
+                                sb.append("    iload ").append(idxOrigen).append("\n");
+                                sb.append("    istore ").append(idx).append("\n");
+                            }
+                        }
+                        break;
+                    }
+
+                    case "+": case "-": case "*": case "/": case "%": {
+                        cargarOperando(sb, c.arg1, lista, i);
+                        cargarOperando(sb, c.arg2, lista, i);
+                        switch (c.op) {
+                            case "+": sb.append("    iadd\n"); break;
+                            case "-": sb.append("    isub\n"); break;
+                            case "*": sb.append("    imul\n"); break;
+                            case "/": sb.append("    idiv\n"); break;
+                            case "%": sb.append("    irem\n"); break;
+                        }
+                        sb.append("    istore ").append(obtenerIndice(c.resultado)).append("\n");
+                        break;
+                    }
+
+                    case "**": {
+                        cargarOperandoDouble(sb, c.arg1);
+                        cargarOperandoDouble(sb, c.arg2);
+                        sb.append("    invokestatic java/lang/Math/pow(DD)D\n");
+                        sb.append("    d2i\n");
+                        sb.append("    istore ").append(obtenerIndice(c.resultado)).append("\n");
+                        break;
+                    }
+
+                    case "<=": case ">=": case "<": case ">": case "==": case "=/=": {
+                        generarComparacion(sb, c, lista, i);
+                        break;
+                    }
+
+                    case "IF_FALSE": {
+                        sb.append("    iload ").append(obtenerIndice(c.arg1)).append("\n");
+                        sb.append("    ifeq ").append(c.arg2).append("\n");
+                        break;
+                    }
+
+                    case "GOTO": {
+                        sb.append("    goto ").append(c.arg1).append("\n");
+                        break;
+                    }
+
+                    case "LABEL": {
+                        sb.append(c.arg1).append(":\n");
+                        break;
+                    }
+
+                    case "WRITE": {
+                        List<String> valores = new ArrayList<>();
+                        int j = i;
+                        while (j < lista.size()) {
+                            String op2 = lista.get(j).op;
+                            if ("WRITE".equals(op2)) {
+                                valores.add(lista.get(j).arg1);
+                                j++;
+                            } else if (":=".equals(op2) && lista.get(j).resultado != null
+                                    && lista.get(j).resultado.startsWith("t")
+                                    && j+1 < lista.size() && "WRITE".equals(lista.get(j+1).op)
+                                    && lista.get(j).resultado.equals(lista.get(j+1).arg1)) {
+                                j++;
+                            } else break;
+                        }
+                        StringBuilder fmt = new StringBuilder("\"");
+                        StringBuilder args = new StringBuilder();
+                        for (String wval : valores) {
+                            String wreal = resolverValor(wval, lista, i);
+                            if (esString(wreal)) {
+                                String cont = wreal.substring(1, wreal.length()-1)
+                                    .replace("\\", "\\\\").replace("\"", "\\\"");
+                                fmt.append(cont);
+                            } else if (esStringTemp(wval, lista.subList(0, Math.min(i+1, lista.size())))) {
+                                fmt.append("%s");
+                                if (args.length() > 0) args.append(", ");
+                                args.append(wreal);
+                            } else {
+                                fmt.append("%d");
+                                if (args.length() > 0) args.append(", ");
+                                args.append(wreal);
+                            }
+                        }
+                        fmt.append("\\n\"");
+                        sb.append("    printf(").append(fmt);
+                        if (args.length() > 0) sb.append(", ").append(args);
+                        sb.append(");\n");
+                        i = j - 1;
+                        break;
+                    }
+
+                    case "READ": {
+    int idxVar = obtenerIndice(c.resultado);
+    // Usar JOptionPane.showInputDialog en lugar de Scanner
+    sb.append("    ; READ con JOptionPane\n");
+    sb.append("    ldc \"Ingresa el valor de " + c.resultado + ":\"\n");
+    sb.append("    invokestatic javax/swing/JOptionPane/showInputDialog(Ljava/lang/Object;)Ljava/lang/String;\n");
+    sb.append("    invokestatic java/lang/Integer/parseInt(Ljava/lang/String;)I\n");
+    sb.append("    istore ").append(idxVar).append("\n");
+    break;
+}
+
+                    default:
+                        sb.append("    ; [no impl] ").append(c.op).append("\n");
+                        break;
+                }
+            }
+
+            sb.append("\n    return\n");
+            sb.append(".end method\n");
+
+            // Escribir archivo .j
+            try (java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.FileWriter(nombreArchivo))) {
+                pw.print(sb.toString());
+                System.out.println("\n Código objeto generado: " + nombreArchivo);
+                System.out.println("──────────────────────────────────────────────────");
+                System.out.println("   Para compilar y ejecutar:");
+                System.out.println("   java -jar jasmin.jar " + nombreArchivo);
+                System.out.println("   java Programa");
+                System.out.println("──────────────────────────────────────────────────");
+            } catch (java.io.IOException e) {
+                System.err.println("Error generando .j: " + e.getMessage());
+            }
+        }
+
+        private void cargarOperando(StringBuilder sb, String val, List<Cuadrupla> lista, int posActual) {
+            if (esNumero(val)) {
+                sb.append("    ldc ").append((int) Double.parseDouble(val)).append("\n");
+            } else {
+                sb.append("    iload ").append(obtenerIndice(val)).append("\n");
+            }
+        }
+
+        private void cargarOperandoDouble(StringBuilder sb, String val) {
+            if (esNumero(val)) {
+                sb.append("    ldc2_w ").append(Double.parseDouble(val)).append("\n");
+            } else {
+                sb.append("    iload ").append(obtenerIndice(val)).append("\n");
+                sb.append("    i2d\n");
+            }
+        }
+
+        private void generarComparacion(StringBuilder sb, Cuadrupla c, List<Cuadrupla> lista, int posActual) {
+            cargarOperando(sb, c.arg1, lista, posActual);
+            cargarOperando(sb, c.arg2, lista, posActual);
+            String etTrue = "cmp_true_" + c.resultado;
+            String etEnd  = "cmp_end_"  + c.resultado;
+            int idx = obtenerIndice(c.resultado);
+            switch (c.op) {
+                case "<=":  sb.append("    if_icmple ").append(etTrue).append("\n"); break;
+                case ">=":  sb.append("    if_icmpge ").append(etTrue).append("\n"); break;
+                case "<":   sb.append("    if_icmplt ").append(etTrue).append("\n"); break;
+                case ">":   sb.append("    if_icmpgt ").append(etTrue).append("\n"); break;
+                case "==":  sb.append("    if_icmpeq ").append(etTrue).append("\n"); break;
+                case "=/=": sb.append("    if_icmpne ").append(etTrue).append("\n"); break;
+            }
+            sb.append("    ldc 0\n");
+            sb.append("    istore ").append(idx).append("\n");
+            sb.append("    goto ").append(etEnd).append("\n");
+            sb.append(etTrue).append(":\n");
+            sb.append("    ldc 1\n");
+            sb.append("    istore ").append(idx).append("\n");
+            sb.append(etEnd).append(":\n");
+        }
+    }
+
+    // ===================================================================================
+    //                    FIN CÓDIGO OBJETO
+    // ===================================================================================
+
+    public static final List<ErrorInfo> errores = new ArrayList<>();
+
+    public static class ErrorInfo {
+        public final int linea;
+        public final int columna;
+        public final String tipo;
+        public final String descripcion;
+        public final String solucion;
+
+        public ErrorInfo(int l, int c, String t, String d, String s) {
+            this.linea = l; this.columna = c; this.tipo = t; this.descripcion = d; this.solucion = s;
+        }
+
+        public ErrorInfo(int l, int c, String t, String d) {
+            this.linea = l; this.columna = c; this.tipo = t;
+            if (d.contains("Solución:")) {
+                String[] partes = d.split("Solución:");
+                this.descripcion = partes[0].trim();
+                this.solucion = partes[0].trim();
+            } else {
+                this.descripcion = d;
+                this.solucion = "-";
+            }
+        }
+    }
+
+    // =========================================================
+    //                 ANALIZADOR SEMÁNTICO
+    // =========================================================
+
+    public static class Simbolo {
+        public String nombre;
+        public String tipo;
+        public int linea;
+        public int columna;
+        public boolean esConstante;
+
+        public Simbolo(String nombre, String tipo, int linea, int columna, boolean esConstante) {
+            this.nombre = nombre; this.tipo = tipo; this.linea = linea; this.columna = columna; this.esConstante = esConstante;
+        }
+    }
+
+    public static Stack<Map<String, Simbolo>> pilaAmbitos = new Stack<>();
+
+    public static void inicializarSemantico() {
+        pilaAmbitos.clear();
+        pilaAmbitos.push(new HashMap<>());
+        tablaFunciones.clear();
+    }
+
+    public static void entrarBloque() { pilaAmbitos.push(new HashMap<>()); }
+
+    public static void salirBloque() { if (!pilaAmbitos.isEmpty()) pilaAmbitos.pop(); }
+
+    public static class FuncionInfo {
+        public String nombre;
+        public String tipoRetorno;
+        public List<String> tiposParametros;
+        public FuncionInfo(String nombre, String tipoRetorno, List<String> tiposParametros) {
+            this.nombre = nombre; this.tipoRetorno = tipoRetorno; this.tiposParametros = tiposParametros;
+        }
+    }
+
+    public static Map<String, FuncionInfo> tablaFunciones = new HashMap<>();
+
+    public static void registrarErrorSemantico(Token t, String descripcion, String solucion) {
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SEMÁNTICO", descripcion, solucion));
+    }
+
+    public static void declararVariable(String nombre, String tipo, Token t, boolean esConstante) {
+        Map<String, Simbolo> ambitoActual = pilaAmbitos.peek();
+        if (ambitoActual.containsKey(nombre)) {
+            registrarErrorSemantico(t, "La variable '" + nombre + "' ya fue declarada en este bloque.", "Cambia el nombre de la variable o elimina la declaración duplicada.");
+        } else {
+            ambitoActual.put(nombre, new Simbolo(nombre, tipo, t.beginLine, t.beginColumn, esConstante));
+        }
+    }
+
+    public static Simbolo verificarVariable(Token t) {
+        String nombre = t.image;
+        String palabraCorrecta = detectarTypo(nombre);
+        if (palabraCorrecta != null) {
+            registrarErrorSemantico(t, "Palabra reservada mal escrita: '" + nombre + "'.", "Utiliza la palabra correcta '" + palabraCorrecta + "'.");
+            return null;
+        }
+        for (int i = pilaAmbitos.size() - 1; i >= 0; i--) {
+            Map<String, Simbolo> ambito = pilaAmbitos.get(i);
+            if (ambito.containsKey(nombre)) return ambito.get(nombre);
+        }
+        registrarErrorSemantico(t, "La variable '" + nombre + "' no ha sido declarada.", "Declara la variable con algún tipo de dato antes de usarla (ejemplo: Int, Float, Double, Boolean, String).");
+        return null;
+    }
+
+    public static String detectarTypo(String palabra) {
+        if (palabra == null) return null;
+        String min = palabra.toLowerCase();
+        switch(min) {
+            case "suich": case "swich": case "swhitc": case "switc": return "switch";
+            case "kase": case "cais": case "casee": case "ceis": return "case";
+            case "wile": case "whil": case "guail": case "waile": return "while";
+            case "brake": case "breik": case "breic": case "breake": return "break";
+            case "riturn": case "retun": case "rturn": return "return";
+            case "els": case "elze": case "elce": return "else";
+            case "du": case "doo": return "do";
+            case "kontinue": case "continyu": return "continue";
+            default: return null;
+        }
+    }
+
+    public static boolean sonTiposCompatibles(String esperado, String obtenido) {
+        if (esperado.equals("Desconocido") || obtenido.equals("Desconocido")) return true;
+        if (esperado.equals(obtenido)) return true;
+        if (esperado.equals("Double") && (obtenido.equals("Float") || obtenido.equals("Int"))) return true;
+        if (esperado.equals("Float") && obtenido.equals("Int")) return true;
+        return false;
+    }
+
+    public static void comprobarTipoAsignacion(String tipoVariable, String tipoValor, Token t) {
+        if (!sonTiposCompatibles(tipoVariable, tipoValor)) {
+            registrarErrorSemantico(t, "Incompatibilidad de tipos: no se puede asignar un valor '" + tipoValor + "' a una variable de tipo '" + tipoVariable + "'.", "Cambiar el valor asignado para que coincida con el tipo '" + tipoVariable + "'.");
+        }
+    }
+
+    public static String inferirTipoOperaciones(String tipo1, String tipo2, Token op) {
+        if (tipo1.equals("Desconocido") || tipo2.equals("Desconocido")) return "Desconocido";
+        String operador = op.image;
+        if (operador.matches("==|=/=|>=|<=|>|<|AND|OR|&&|\\|\\||!")) return "Boolean";
+        if (operador.matches("\\+|-|\\*|/|%|\\*\\*")) {
+            if (tipo1.equals("String") || tipo2.equals("String")) {
+                if (operador.equals("+")) return "String";
+                registrarErrorSemantico(op, "Operación inválida: no se puede usar '" + operador + "' con textos.", "Use solo '+' para unir textos.");
+                return "Desconocido";
+            }
+            if (tipo1.equals("Boolean") || tipo2.equals("Boolean")) {
+                registrarErrorSemantico(op, "Operación inválida: no se puede hacer matemática con Booleanos.", "Use operadores lógicos.");
+                return "Desconocido";
+            }
+            if (tipo1.equals("Double") || tipo2.equals("Double")) return "Double";
+            if (tipo1.equals("Float") || tipo2.equals("Float")) return "Float";
+            return "Int";
+        }
+        return "Desconocido";
+    }
+
+    public static void main(String[] args) throws Exception {
+        String ruta = (args.length > 0) ? args[0] : "prueba.txt";
+        File f = new File(ruta);
+        if (!f.exists()) {
+            System.out.println(" No se encontró: " + ruta);
+            System.exit(1);
+        }
+        preAnalizarErroresLexicos(f);
+        try (FileInputStream fis = new FileInputStream(f)) {
+            Caos parser = new Caos(fis);
+            inicializarSemantico();
+            try {
+                parser.Programa();
+            } catch (ParseException e) {
+                registrarErrorSintactico(e);
+            } catch (TokenMgrError e) {
+                registrarErrorLexico(e);
+            }
+        } catch (Exception e) {
+            System.err.println("Error interno de Java:");
+            e.printStackTrace();
+        }
+        ordenarErrores();
+        mostrarTablaErrores();
+        if (errores.isEmpty()) {
+            gen.procesarTablaDinamica("Orden.gci");
+            gen.procesarTablaOptimizada("Orden_opt.gci");
+            // Generacion de codigo C
+            GenCodigoC gcc = new GenCodigoC();
+            gcc.generarC(new ArrayList<>(gen.getCodigo()), "programa.c");
+        }
+    }
+
+    public static void registrarErrorSintactico(ParseException e) {
+        Token ref = (e.currentToken != null && e.currentToken.next != null) ? e.currentToken.next : e.currentToken;
+        boolean faltaPuntoYComa = false, faltaParentesisAbre = false, faltaParentesisCierra = false;
+        boolean faltaValorAsignacion = false, faltaOperadorAsignacion = false;
+        try {
+            if (e.expectedTokenSequences != null) {
+                for (int[] seq : e.expectedTokenSequences) {
+                    if (seq.length > 0) {
+                        int tokenId = seq[0];
+                        String nombreToken = CaosConstants.tokenImage[tokenId];
+                        if (nombreToken != null) {
+                            if (nombreToken.equals("\";\"")) faltaPuntoYComa = true;
+                            else if (nombreToken.equals("\"(\"") && e.currentToken != null && e.currentToken.kind != CaosConstants.ASIGNAR) faltaParentesisAbre = true;
+                            else if (nombreToken.equals("\")\"")) faltaParentesisCierra = true;
+                            else if (nombreToken.equals("\"=\"")) faltaOperadorAsignacion = true;
+                        }
+                        String tokenStr = CaosConstants.tokenImage[tokenId].replace("\"", "");
+                        if ((tokenStr.equals("NUMERO") || tokenStr.equals("CADENA") || tokenStr.equals("IDENTIFICADOR") || tokenStr.equals("true") || tokenStr.equals("false"))
+                            && e.currentToken != null && e.currentToken.kind == CaosConstants.ASIGNAR) {
+                            faltaValorAsignacion = true;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        if (faltaPuntoYComa && e.currentToken != null) ref = e.currentToken;
+        int linea = (ref != null) ? ref.beginLine : 0;
+        int columna = 0;
+        if (ref != null) columna = faltaPuntoYComa ? (ref.endColumn + 1) : ref.beginColumn;
+        StringBuilder esperados = new StringBuilder();
+        try {
+            if (e.expectedTokenSequences != null && e.expectedTokenSequences.length > 0) {
+                Set<String> tokenesUnicos = new LinkedHashSet<>();
+                for (int j = 0; j < e.expectedTokenSequences.length; j++) {
+                    if (e.expectedTokenSequences[j].length > 0) {
+                        int tokenId = e.expectedTokenSequences[j][0];
+                        tokenesUnicos.add(CaosConstants.tokenImage[tokenId].replace("\"", ""));
+                    }
+                }
+                if (!tokenesUnicos.isEmpty()) {
+                    List<String> listaTokens = new ArrayList<>(tokenesUnicos);
+                    if (listaTokens.size() == 1) esperados.append(listaTokens.get(0));
+                    else if (listaTokens.size() == 2) esperados.append(listaTokens.get(0)).append(" o ").append(listaTokens.get(1));
+                    else {
+                        for (int k = 0; k < listaTokens.size(); k++) {
+                            if (k == listaTokens.size() - 1) esperados.append(" o ").append(listaTokens.get(k));
+                            else if (k > 0) esperados.append(", ").append(listaTokens.get(k));
+                            else esperados.append(listaTokens.get(k));
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        String imagenError = (ref != null && ref.image != null) ? ref.image : "token desconocido";
+        String descripcion, solucion;
+        String palabraCorrecta = detectarTypo(imagenError);
+        if (palabraCorrecta != null) {
+            descripcion = "Palabra reservada mal escrita: \"" + imagenError + "\".";
+            solucion = "Reemplazar con la palabra correcta: '" + palabraCorrecta + "'.";
+        } else if (faltaValorAsignacion) {
+            descripcion = "Falta el valor después del signo de asignación (=).";
+            solucion = "Agregar el signo: " + esperados.toString() + ".";
+        } else if (faltaOperadorAsignacion) {
+            descripcion = "Falta el valor después del signo de asignación (=).";
+            solucion = "Agregar el signo: " + esperados.toString() + ".";
+        } else if (faltaPuntoYComa) {
+            descripcion = "Falta de punto y coma (;).";
+            solucion = "Agregar el signo \";\" al final de la línea";
+        } else if (faltaParentesisAbre) {
+            descripcion = "Se encontró: \"" + imagenError + "\".";
+            solucion = "Agregar paréntesis de apertura \"(\".";
+        } else if (faltaParentesisCierra) {
+            descripcion = "Se encontró: \"" + imagenError + "\".";
+            solucion = "Agregar el signo de paréntesis de cierre \")\".";
+        } else {
+            descripcion = "Se encontró: \"" + imagenError + "\".";
+            solucion = (esperados.length() == 0 ? "Revisar que la escritura de la instrucción sea la correcta." : "Reemplazar con la palabra" + esperados.toString() + ".");
+        }
+        errores.add(new ErrorInfo(linea, columna, "SINTÁCTICO", descripcion, solucion));
+    }
+
+    public static void registrarErrorLexico(TokenMgrError e) {
+        String mensaje = e.getMessage();
+        int linea = 0, columna = 0;
+        try {
+            if (mensaje.contains("line")) {
+                String[] partes = mensaje.split("line ");
+                if (partes.length > 1) linea = Integer.parseInt(partes[1].split(",")[0].trim());
+            }
+            if (mensaje.contains("column")) {
+                String[] partes = mensaje.split("column ");
+                if (partes.length > 1) columna = Integer.parseInt(partes[1].split("\\.")[0].trim());
+            }
+        } catch (Exception ignored) {}
+        for (ErrorInfo ei : errores) {
+            if (ei.linea == linea && Math.abs(ei.columna - columna) <= 1) return;
+        }
+        errores.add(new ErrorInfo(linea, columna, "LÉXICO", mejorMensajeLexico(mensaje)));
+    }
+
+    private static String mejorMensajeLexico(String mensaje) {
+        if (mensaje.contains("'\\u201c'") || mensaje.contains("(8220)")) return "Comilla tipográfica izquierda no válida. Solución: Use comillas rectas (\").";
+        else if (mensaje.contains("'\\u201d'") || mensaje.contains("(8221)")) return "Comilla tipográfica derecha no válida. Solución: Use comillas rectas (\").";
+        else if (mensaje.contains("\"#\"") || mensaje.contains("(35)")) return "Carácter '#' no válido. Solución: Use // o /* */ para comentarios.";
+        else if (mensaje.contains("\"$\"") || mensaje.contains("(36)")) return "Carácter '$' no válido. Solución: Use cadenas \"$100\".";
+        else if (mensaje.contains("\"@\"") || mensaje.contains("(64)")) return "Carácter '@' no válido. Solución: Solo puede usarse en cadenas.";
+        else if (mensaje.contains("\"'\"") || mensaje.contains("(39)")) return "Comilla simple (') no válida. Solución: Use comillas dobles (\").";
+        else if (mensaje.contains("ñ") || mensaje.contains("Ñ")) return "Letra 'ñ' no válida en identificadores. Solución: Use 'n' (año → anio).";
+        return mensaje;
+    }
+
+    public static void preAnalizarErroresLexicos(File archivo) {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(archivo), "UTF-8"))) {
+            String linea;
+            int numeroLinea = 0;
+            boolean dentroDeComentarioBloque = false;
+            while ((linea = br.readLine()) != null) {
+                numeroLinea++;
+                if (linea.contains("/*")) { dentroDeComentarioBloque = true; int inicio = linea.indexOf("/*"); linea = linea.substring(0, inicio); }
+                if (dentroDeComentarioBloque) {
+                    if (linea.contains("*/")) { dentroDeComentarioBloque = false; int fin = linea.indexOf("*/"); if (fin + 2 < linea.length()) linea = linea.substring(fin + 2); else continue; }
+                    else continue;
+                }
+                int indiceComentario = linea.indexOf("//");
+                String lineaSinComentario = (indiceComentario >= 0) ? linea.substring(0, indiceComentario) : linea;
+                analizarLineaLexica(lineaSinComentario, numeroLinea);
+            }
+        } catch (IOException e) { System.err.println("Error leyendo archivo: " + e.getMessage()); }
+    }
+
+    private static void analizarLineaLexica(String linea, int numeroLinea) {
+        boolean dentroDeCadena = false, caracterEscape = false;
+        for (int i = 0; i < linea.length(); i++) {
+            char c = linea.charAt(i);
+            if (caracterEscape) { caracterEscape = false; continue; }
+            if (c == '\\' && dentroDeCadena) { caracterEscape = true; continue; }
+            if (c == '"') { dentroDeCadena = !dentroDeCadena; continue; }
+            if (dentroDeCadena) continue;
+            if (!esCaracterValido(c, linea, i)) {
+                String mensaje = obtenerMensajeCaracter(c);
+                boolean yaExiste = false;
+                for (ErrorInfo ei : errores) {
+                    if (ei.linea == numeroLinea && ei.columna == (i + 1) && ei.tipo.equals("LÉXICO") && (ei.descripcion.contains(String.valueOf(c)) || mensaje.contains(String.valueOf(c)))) { yaExiste = true; break; }
+                }
+                if (!yaExiste) errores.add(new ErrorInfo(numeroLinea, i + 1, "LÉXICO", mensaje));
+            }
+        }
+        if (dentroDeCadena) {
+            boolean yaExiste = false;
+            for (ErrorInfo ei : errores) {
+                if (ei.linea == numeroLinea && ei.tipo.equals("LÉXICO") && ei.descripcion.contains("sin cerrar")) { yaExiste = true; break; }
+            }
+            if (!yaExiste) errores.add(new ErrorInfo(numeroLinea, linea.length(), "SINTÁCTICO", "Cadena sin cerrar: falta comilla doble (\") al final.", "Agregue (\") al final."));
+        }
+    }
+
+    private static boolean esCaracterValido(char c, String linea, int posicion) {
+        if (Character.isWhitespace(c)) return true;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
+        String caracteresValidos = "+-*/%=<>!&|(){}[];,.";
+        if (caracteresValidos.indexOf(c) >= 0) return true;
+        if (c == '"' || c == ':') return true;
+        return false;
+    }
+
+    private static String obtenerMensajeCaracter(char c) {
+        switch (c) {
+            case '#': return "Caracter '#' no válido. Solución: Solo puede usarse dentro de cadenas o comentarios.";
+            case '$': return "Caracter '$' no válido. Solución: Solo puede usarse dentro de cadenas o comentarios.";
+            case '@': return "Caracter '@' no válido. Solución: Solo puede usarse dentro de cadenas o comentarios.";
+            case '\'': return "Comilla simple (') no válida. Solución: Use comillas dobles (\") para cadenas.";
+            case '\u00f1': case '\u00d1': return "Letra 'ñ' no válida en identificadores. Solución: Use 'n' o renombre (año → anio).";
+            case '\u00e1': case '\u00e9': case '\u00ed': case '\u00f3': case '\u00fa':
+            case '\u00c1': case '\u00c9': case '\u00cd': case '\u00d3': case '\u00da':
+                return "Letra con acento '" + c + "' no válida. Solución: Escriba sin acentos.";
+            case '~': return "Caracter '~' no válido. Solución: Elimínelo del código.";
+            case '`': return "Acento grave (`) no válido. Solución: Elimínelo del código.";
+            case '^': return "Caracter '^' no válido. Solución: Use ** para potencia.";
+            case '\\': return "Caracter '\\' fuera de cadena. Solución: Use dentro de cadenas \"C:\\\\ruta\".";
+            case '\u201c': case '\u201d': return "Comilla tipográfica no válida. Solución: Use comillas rectas (\").";
+            case '\u2018': case '\u2019': return "Comilla simple tipográfica no válida. Solución: Use comillas rectas (\").";
+            default:
+                if (c >= 32 && c <= 126) return "Caracter '" + c + "' no válido. Solución: Elimínelo o úselo en cadenas.";
+                else return "Caracter especial (U+" + Integer.toHexString(c).toUpperCase() + ") no válido. Solución: Elimínelo del código.";
+        }
+    }
+
+    public static void mostrarTablaErrores() {
+        if (errores.isEmpty()) { System.out.println("\n Análisis completado sin errores."); return; }
+        System.out.println("\nTABLA DE ERRORES");
+        System.out.println("──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────");
+        System.out.printf("%-6s │ %-8s │ %-12s │ %-45s │ %s%n", "Línea", "Columna", "Tipo", "Descripción", "Solución");
+        System.out.println("──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────");
+        for (ErrorInfo ei : errores) {
+            System.out.printf("%-6d │ %-8d │ %-12s │ %-45s │ %s%n", ei.linea, ei.columna, ei.tipo, limpiarMensaje(ei.descripcion), limpiarMensaje(ei.solucion));
+        }
+        System.out.println("──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────");
+    }
+
+    private static String limpiarMensaje(String m) {
+        if (m == null) return "Error desconocido";
+        return m.replace("\n", " ").replaceAll("\\s+", " ").trim();
+    }
+
+    public static void ordenarErrores() {
+        errores.sort(new Comparator<ErrorInfo>() {
+            @Override
+            public int compare(ErrorInfo e1, ErrorInfo e2) {
+                if (e1.linea != e2.linea) return Integer.compare(e1.linea, e2.linea);
+                return Integer.compare(e1.columna, e2.columna);
+            }
+        });
+    }
+
+    public static void registrarUsoDeVariable(String nombre) {}
+
+    public static String nombreToken(int kind) {
+        try {
+            if (kind >= 0 && kind < CaosConstants.tokenImage.length) {
+                String s = CaosConstants.tokenImage[kind];
+                if (s == null) return "DESCONOCIDO";
+                return s.replace("\"", "");
+            }
+        } catch (Throwable ignored) {}
+        return "DESCONOCIDO";
+    }
+}
+PARSER_END(Caos)
+
+void Programa():{}
+{
+    try {
+        ( Funcion() )* <BEGIN> [ <ABRE_PARENTESIS> ] Bloque() [ <CIERRA_PARENTESIS> ] <END> <FIN_LINEA>
+    } catch (ParseException e) {
+        registrarErrorSintactico(e);
+        Token t;
+        do { t = getNextToken(); } while (t.kind != CaosConstants.EOF);
+    }
+}
+
+void Bloque():{}
+{
+    (
+        LOOKAHEAD(2)
+        ( try { Declaracion() } catch (ParseException e) { registrarErrorSintactico(e); recuperarHastaNuevaLinea(); } )
+      | ( try { Sentencia()   } catch (ParseException e) { registrarErrorSintactico(e); recuperarHastaNuevaLinea(); } )
+    )*
+}
+
+void recuperarHastaNuevaLinea():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.EOF) break;
+            if (t.kind == CaosConstants.FIN_LINEA) { getNextToken(); break; }
+            if (t.kind == CaosConstants.END || t.kind == CaosConstants.FIN_BLOQUE) break;
+            getNextToken();
+        }
+    }
+}
+
+void resincronizarCondicion():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.INICIO_BLOQUE || t.kind == CaosConstants.FIN_LINEA || t.kind == CaosConstants.EOF) break;
+            getNextToken();
+        }
+    }
+}
+
+void recuperarParteFor():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.FIN_LINEA || t.kind == CaosConstants.CIERRA_PARENTESIS || t.kind == CaosConstants.INICIO_BLOQUE || t.kind == CaosConstants.EOF) break;
+            getNextToken();
+        }
+    }
+}
+
+void recuperarHastaDosPuntos():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.EOF || (t.image != null && t.image.equals(":")) || t.kind == CaosConstants.INICIO_BLOQUE || t.kind == CaosConstants.FIN_BLOQUE) break;
+            getNextToken();
+        }
+    }
+}
+
+void recuperarArgumentos():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.SEPARADOR || t.kind == CaosConstants.CIERRA_PARENTESIS || t.kind == CaosConstants.FIN_LINEA || t.kind == CaosConstants.EOF) break;
+            getNextToken();
+        }
+    }
+}
+
+void recuperarValor():{}
+{
+    {
+        Token t;
+        while (true) {
+            t = getToken(1);
+            if (t.kind == CaosConstants.FIN_LINEA || t.kind == CaosConstants.EOF) break;
+            getNextToken();
+        }
+    }
+}
+
+void Declaracion():
+{
+    String tipoStr;
+    Token id;
+    String tipoExpresion = "Desconocido";
+    boolean esConstante = false;
+}
+{
+    [ <CONST> { esConstante = true; } ]
+    tipoStr = Tipo()
+    id = <IDENTIFICADOR>
+    { declararVariable(id.image, tipoStr, id, esConstante); }
+    <ASIGNAR>
+    tipoExpresion = Expresion()
+    {
+        comprobarTipoAsignacion(tipoStr, tipoExpresion, id);
+        gen.emitir(":=", gen.ultimoTemp(), null, id.image);
+    }
+    <FIN_LINEA>
+}
+
+String Tipo(): { Token t; }
+{
+    ( t=<INT> | t=<FLOAT> | t=<DOUBLE> | t=<BOOLEAN> | t=<STRING> )
+    { return t.image; }
+  |
+    t=<IDENTIFICADOR>
+    {
+        String nombre = t.image.toLowerCase();
+        String tipoCorregido = "", solucion = "";
+        boolean esErrorComun = true;
+        if (nombre.equals("int") || nombre.equals("integer") || nombre.equals("entero") || nombre.equals("INTEGER")) {
+            tipoCorregido = "Int"; solucion = "Utiliza 'Int'.";
+        } else if (nombre.equals("string") || nombre.equals("cadena") || nombre.equals("texto") || nombre.equals("strign") || nombre.equals("STRING")) {
+            tipoCorregido = "String"; solucion = "Utiliza 'String'.";
+        } else if (nombre.equals("float") || nombre.equals("flotante") || nombre.equals("flotador") || nombre.equals("FLOAT")) {
+            tipoCorregido = "Float"; solucion = "Utiliza 'Float'.";
+        } else if (nombre.equals("double") || nombre.equals("doble") || nombre.equals("DOUBLE") || nombre.equals("duoble")) {
+            tipoCorregido = "Double"; solucion = "Utiliza 'Double'.";
+        } else if (nombre.equals("boolean") || nombre.equals("bool") || nombre.equals("boleano") || nombre.equals("buleano") || nombre.equals("bulean") || nombre.equals("booleano") || nombre.equals("BOOLEAN")) {
+            tipoCorregido = "Boolean"; solucion = "Utiliza 'Boolean'.";
+        } else {
+            tipoCorregido = t.image; solucion = "Declara un tipo válido (Int, String, Float, Double, Boolean)."; esErrorComun = false;
+        }
+        if (esErrorComun) registrarErrorSemantico(t, "Tipo de dato no reconocido: '" + t.image + "'.", solucion);
+        else registrarErrorSemantico(t, "Tipo de dato inválido o desconocido: '" + t.image + "'.", solucion);
+        return tipoCorregido;
+    }
+}
+
+void Valor():{}
+{
+      <NUMERO>
+    | <IDENTIFICADOR>
+    | "true"
+    | "false"
+    | ArrayInit()
+    | <CADENA>
+    | { Token t; } t=<CADENA_NO_CERRADA>
+      { errores.add(new ErrorInfo(t.beginLine, t.endColumn, "LÉXICO", "Cadena sin cerrar en asignación/valor.")); }
+}
+
+void Sentencia():{}
+{
+      IfSentencia()
+    | WhileSentencia()
+    | DoWhileSentencia()
+    | ForSentencia()
+    | MostrarSentencia()
+    | EscribirSentencia()
+    | LeerSentencia()
+    | VectorAsignacion()
+    | MatrizAsignacion()
+    | LOOKAHEAD(3) AsignacionSimple()
+    | LOOKAHEAD(3) LlamadaFuncion()
+    | LOOKAHEAD(3) IncrementoDecrementoSentencia()
+    | LlamadaFuncion()
+    | SwitchSentencia()
+    | BreakSentencia()
+    | ContinueSentencia()
+    | ReturnSentencia()
+}
+
+void IfSentencia():
+{
+    String tipoCond = "Desconocido";
+    String condTemp = "", etSiNo = "", etFinSi = "";
+}
+{
+    <IF>
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        tipoCond = Expresion()
+        {
+            if (!tipoCond.equals("Boolean") && !tipoCond.equals("Desconocido"))
+                registrarErrorSemantico(getToken(0), "La condición del 'if' debe ser Booleana.", "Use operadores relacionales.");
+            condTemp = gen.ultimoTemp();
+            etSiNo = gen.nuevaEtiqueta();
+            etFinSi = gen.nuevaEtiqueta();
+            gen.emitir("IF_FALSE", condTemp, etSiNo, null);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); resincronizarCondicion(); }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    { entrarBloque(); }
+    Bloque()
+    try { <FIN_BLOQUE> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta llave de cierre \"}\".", "Agregue \"}\"."));
+    }
+    {
+        salirBloque();
+        gen.emitir("GOTO", etFinSi, null, null);
+        gen.emitirEtiqueta(etSiNo);
+    }
+    [
+        <ELSE>
+        try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); }
+        { entrarBloque(); }
+        Bloque()
+        try { <FIN_BLOQUE> } catch (ParseException e) {
+            Token t = getToken(1);
+            errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta llave de cierre \"}\" en el ELSE.", "Agregue \"}\"."));
+        }
+        { salirBloque(); }
+    ]
+    { gen.emitirEtiqueta(etFinSi); }
+}
+
+void WhileSentencia():
+{
+    String tipoCond = "Desconocido";
+    Token tTypo = null;
+    String etInicio = "", etFin = "";
+}
+{
+    ( <WHILE> | tTypo=<TYPO_WHILE> { registrarErrorSemantico(tTypo, "Palabra reservada mal escrita.", "Reemplazar con 'while'."); } )
+    {
+        etInicio = gen.nuevaEtiqueta();
+        etFin = gen.nuevaEtiqueta();
+        gen.emitirEtiqueta(etInicio);
+    }
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        tipoCond = Expresion()
+        {
+            if (!tipoCond.equals("Boolean") && !tipoCond.equals("Desconocido"))
+                registrarErrorSemantico(getToken(0), "La condición del 'while' debe ser Booleana.", "Use operadores relacionales.");
+            gen.emitir("IF_FALSE", gen.ultimoTemp(), etFin, null);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); resincronizarCondicion(); }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); return; }
+    { entrarBloque(); }
+    Bloque()
+    {
+        salirBloque();
+        gen.emitir("GOTO", etInicio, null, null);
+        gen.emitirEtiqueta(etFin);
+    }
+    try { <FIN_BLOQUE> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta llave de cierre \"}\" en el ciclo WHILE.", "Agregue \"}\"."));
+    }
+}
+
+void ForSentencia():
+{
+    String tipoCond = "Desconocido";
+    Token idInc = null;
+    Token opInc = null;
+    Simbolo simInc = null;
+    String etInicio = "", etFin = "", condTemp = "";
+}
+{
+    <FOR>
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    { entrarBloque(); }
+    try {
+        ( LOOKAHEAD(3) Declaracion() | AsignacionSimple() )
+        {
+            etInicio = gen.nuevaEtiqueta();
+            etFin = gen.nuevaEtiqueta();
+            gen.emitirEtiqueta(etInicio);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); recuperarParteFor(); }
+    try {
+        tipoCond = Expresion()
+        {
+            if (!tipoCond.equals("Boolean") && !tipoCond.equals("Desconocido"))
+                registrarErrorSemantico(getToken(0), "La condición del 'for' debe ser Booleana.", "Use operadores relacionales.");
+            condTemp = gen.ultimoTemp();
+            gen.emitir("IF_FALSE", condTemp, etFin, null);
+        }
+        <FIN_LINEA>
+    } catch (ParseException e) { registrarErrorSintactico(e); recuperarParteFor(); }
+    try {
+        idInc = <IDENTIFICADOR>
+        { simInc = verificarVariable(idInc); }
+        ( opInc = <INCREMENTO> | opInc = <DECREMENTO> )
+        {
+            if (simInc != null && !simInc.tipo.equals("Int") && !simInc.tipo.equals("Float") && !simInc.tipo.equals("Double"))
+                registrarErrorSemantico(idInc, "El operador solo se puede usar con variables numéricas.", "Use Int o Float.");
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); resincronizarCondicion(); }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); return; }
+    Bloque()
+    try { <FIN_BLOQUE> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta llave de cierre \"}\" en el ciclo FOR.", "Agregue \"}\"."));
+    }
+    {
+        salirBloque();
+        if (idInc != null && opInc != null) {
+            String incTemp = gen.nuevoTemp();
+            String operadorMate = opInc.image.equals("++") ? "+" : "-";
+            gen.emitir(operadorMate, idInc.image, "1", incTemp);
+            gen.emitir(":=", incTemp, null, idInc.image);
+        }
+        gen.emitir("GOTO", etInicio, null, null);
+        gen.emitirEtiqueta(etFin);
+    }
+}
+
+void ForInicio():{}
+{
+    ( LOOKAHEAD(2) Declaracion() | AsignacionSimple() )
+}
+
+void ForCondicion():{}
+{
+    Expresion()
+}
+
+void ForIncremento():{}
+{
+    ( AsignacionSimple() | Expresion() )
+}
+
+void DoWhileSentencia():{ String tipoCond = "Desconocido"; String etInicio = ""; String etFin = ""; }
+{
+    <DO>
+    {
+        etInicio = gen.nuevaEtiqueta();
+        etFin    = gen.nuevaEtiqueta();
+        gen.emitirEtiqueta(etInicio);
+    }
+    try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); return; }
+    { entrarBloque(); }
+    Bloque()
+    { salirBloque(); }
+    {
+        Token t1 = getToken(1);
+        if (t1.kind == CaosConstants.FIN_BLOQUE) { getNextToken(); }
+        else if (t1.kind == CaosConstants.WHILE) { errores.add(new ErrorInfo(t1.beginLine, t1.beginColumn, "SINT\u00c1CTICO", "Falta llave de cierre \"}\". ", "Agregue \"}\".")); }
+        else { errores.add(new ErrorInfo(t1.beginLine, t1.beginColumn, "SINT\u00c1CTICO", "Se encontr\u00f3: \"" + (t1.image == null ? "EOF" : t1.image) + "\". Falta \"}\".", "Agregue \"}\"." ));  return; }
+    }
+    try { <WHILE> } catch (ParseException e) {
+        Token t2 = getToken(1);
+        if (t2.kind != CaosConstants.ABRE_PARENTESIS)
+            errores.add(new ErrorInfo(t2.beginLine, t2.beginColumn, "SINT\u00c1CTICO", "Se esperaba while.", "Escriba while."));
+    }
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        tipoCond = Expresion()
+        {
+            if (!tipoCond.equals("Boolean") && !tipoCond.equals("Desconocido"))
+                registrarErrorSemantico(getToken(0), "La condici\u00f3n del do-while debe ser Booleana.", "Use operadores l\u00f3gicos.");
+            String condTemp = gen.ultimoTemp();
+            gen.emitir("IF_FALSE", condTemp, etFin,    null);
+            gen.emitir("GOTO",     etInicio, null,     null);
+            gen.emitirEtiqueta(etFin);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); resincronizarCondicion(); }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t3 = getToken(1);
+        errores.add(new ErrorInfo(t3.beginLine, t3.beginColumn, "SINT\u00c1CTICO", "Falta punto y coma al final del DO-WHILE.", "Agregue ;"));
+    }
+}
+void SwitchSentencia():
+{
+    String tipoSwitch = "Desconocido";
+    Token tTypo = null;
+    String switchTemp = "", etFin = "";
+}
+{
+    ( <SWITCH> | tTypo=<TYPO_SWITCH> { registrarErrorSemantico(tTypo, "Palabra reservada mal escrita.", "Reemplazar con 'switch'."); } )
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        tipoSwitch = Expresion()
+        {
+            switchTemp = gen.ultimoTemp();
+            etFin = gen.nuevaEtiqueta();
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); resincronizarCondicion(); }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <INICIO_BLOQUE> } catch (ParseException e) { registrarErrorSintactico(e); return; }
+    ( Case(tipoSwitch, switchTemp, etFin) )*
+    ( Default() )?
+    try { <FIN_BLOQUE> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta llave de cierre \"}\" en SWITCH.", "Agregue \"}\"."));
+    }
+    { gen.emitirEtiqueta(etFin); }
+}
+
+void Case(String tipoEsperado, String switchTemp, String etFinSegun):
+{
+    String tipoCase = "Desconocido";
+    Token tTypo = null;
+    String etSigCase = "";
+}
+{
+    ( <CASE> | tTypo=<TYPO_CASE> { registrarErrorSemantico(tTypo, "Palabra mal escrita.", "Reemplazar con 'case'."); } )
+    try {
+        tipoCase = Expresion()
+        {
+            String caseTemp = gen.ultimoTemp();
+            String eqTemp = gen.nuevoTemp();
+            etSigCase = gen.nuevaEtiqueta();
+            gen.emitir("==", switchTemp, caseTemp, eqTemp);
+            gen.emitir("IF_FALSE", eqTemp, etSigCase, null);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); recuperarHastaDosPuntos(); }
+    try { ":" } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta dos puntos (:).", "Agregue \":\"."));
+    }
+    {
+        if (!sonTiposCompatibles(tipoEsperado, tipoCase) && !tipoEsperado.equals("Desconocido"))
+            registrarErrorSemantico(getToken(0), "Incompatibilidad en Switch.", "Asegúrese de que el caso coincida con el tipo del switch.");
+    }
+    Bloque()
+    {
+        gen.emitir("GOTO", etFinSegun, null, null);
+        gen.emitirEtiqueta(etSigCase);
+    }
+}
+
+void Default():{}
+{
+    <TK_DEFAULT>
+    try { ":" } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Se encontró: \"" + t.image + "\". Falta dos puntos (:) después de DEFAULT.", "Agregue \":\"."));
+    }
+    Bloque()
+}
+
+void MostrarSentencia():{ String tipoExp = "Desconocido"; }
+{
+    <MOSTRAR>
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+
+    try {
+        tipoExp = Expresion()
+        {
+            if (tipoExp.equals("Void"))
+                registrarErrorSemantico(getToken(0), "No se puede mostrar el resultado de una función 'Void'.", "Use funciones con valor de retorno.");
+            gen.emitir("WRITE", gen.ultimoTemp(), tipoExp, null);
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); recuperarArgumentos(); }
+
+    (
+        try { <SEPARADOR> } catch (ParseException e) {
+            Token t = getToken(1);
+            if (t.kind != CaosConstants.CIERRA_PARENTESIS)
+                errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta coma (,) para separar los argumentos.", "Agregue \",\"."));
+        }
+        try {
+            tipoExp = Expresion()
+            {
+                if (tipoExp.equals("Void"))
+                    registrarErrorSemantico(getToken(0), "No se puede mostrar el resultado de una función 'Void'.", "Use funciones con valor de retorno.");
+                gen.emitir("WRITE", gen.ultimoTemp(), tipoExp, null);
+            }
+        } catch (ParseException e) { registrarErrorSintactico(e); recuperarArgumentos(); }
+    )*
+
+    { gen.emitir("WRITE_NL", null, null, null);}
+
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final de MOSTRAR.", "Agregue \";\"."));
+    }
+}
+
+void EscribirSentencia():{ String tipoExp = "Desconocido"; }
+{
+    <ESCRIBIR>
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        tipoExp = Expresion()
+        {
+            if (tipoExp.equals("Void"))
+                registrarErrorSemantico(getToken(0), "No se puede escribir el resultado de una función 'Void'.", "Use funciones con valor de retorno.");
+        }
+    } catch (ParseException e) { registrarErrorSintactico(e); recuperarArgumentos(); }
+    (
+        try { <SEPARADOR> } catch (ParseException e) {
+            Token t = getToken(1);
+            if (t.kind != CaosConstants.CIERRA_PARENTESIS)
+                errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta coma (,) separadora.", "Agregue \",\"."));
+        }
+        try {
+            tipoExp = Expresion()
+            {
+                if (tipoExp.equals("Void"))
+                    registrarErrorSemantico(getToken(0), "No se puede escribir el resultado de una función 'Void'.", "Use funciones con valor de retorno.");
+            }
+        } catch (ParseException e) { registrarErrorSintactico(e); recuperarArgumentos(); }
+    )*
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final de ESCRIBIR.", "Agregue \";\"."));
+    }
+}
+
+void LeerSentencia(): { Token id = null; Simbolo sim = null; }
+{
+    <LEER>
+    try { <ABRE_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try {
+        id = <IDENTIFICADOR>
+        {
+            sim = verificarVariable(id);
+            if (sim != null && sim.esConstante)
+                registrarErrorSemantico(id, "Intento de lectura sobre una constante: '" + id.image + "'.", "Las constantes no pueden ser modificadas por Leer.");
+            gen.emitir("READ", null, null, id.image);
+        }
+    } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Se esperaba un identificador dentro de Leer, se encontró: \"" + (t.image == null ? "nada" : t.image) + "\".", "Escriba el nombre de una variable."));
+        recuperarArgumentos();
+    }
+    try { <CIERRA_PARENTESIS> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final de LEER.", "Agregue \";\"."));
+    }
+}
+
+void AsignacionSimple():
+{
+    Token id;
+    Simbolo sim = null;
+    String tipoExpresion = "Desconocido";
+    boolean esArreglo = false;
+    String tipoIndice1 = "Desconocido";
+    String tipoIndice2 = "Desconocido";
+}
+{
+    id = <IDENTIFICADOR>
+    {
+        sim = verificarVariable(id);
+        if (sim != null && sim.esConstante)
+            registrarErrorSemantico(id, "Intento de modificación de una constante: '" + id.image + "'.", "Las constantes no pueden cambiar su valor.");
+    }
+    (
+        LOOKAHEAD(2)
+        <ABRE_CORCHETE> Expresion() <CIERRA_CORCHETE>
+        {
+            esArreglo = true;
+            if (!tipoIndice1.equals("Int") && !tipoIndice1.equals("Desconocido"))
+                registrarErrorSemantico(id, "El índice del arreglo debe ser 'Int', se recibió '" + tipoIndice1 + "'.", "Use un número entero.");
+        }
+        [
+            LOOKAHEAD(2) <ABRE_CORCHETE> Expresion() <CIERRA_CORCHETE>
+            {
+                if (!tipoIndice2.equals("Int") && !tipoIndice2.equals("Desconocido"))
+                    registrarErrorSemantico(id, "El índice de la matriz debe ser 'Int', se recibió '" + tipoIndice2 + "'.", "Use un número entero.");
+            }
+        ]
+    )?
+    ( <ASIGNAR> | <SUMA_ASIG> | <RESTA_ASIG> | <MULT_ASIG> | <DIV_ASIG> | <MOD_ASIG> )
+    tipoExpresion = Expresion()
+    <FIN_LINEA>
+    {
+        if (sim != null && !esArreglo) {
+            comprobarTipoAsignacion(sim.tipo, tipoExpresion, id);
+            gen.emitir(":=", gen.ultimoTemp(), null, id.image);
+        }
+    }
+}
+
+void VectorAsignacion():{ Token id = null; }
+{
+    <VECTOR>
+    try { id = <IDENTIFICADOR> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <ABRE_CORCHETE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <NUMERO> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Se esperaba un número para el tamaño del vector.", "Escriba un número entero."));
+    }
+    try { <CIERRA_CORCHETE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <ASIGNAR> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { Valor() } catch (ParseException e) { registrarErrorSintactico(e); recuperarValor(); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final de la declaración del Vector.", "Agregue \";\"."));
+    }
+    { if (id != null) declararVariable(id.image, "Vector", id, false); }
+}
+
+void MatrizAsignacion():{ Token id = null; }
+{
+    <MATRIZ>
+    try { id = <IDENTIFICADOR> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <ABRE_CORCHETE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <NUMERO> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Tamaño de fila inválido. Se esperaba un número.", "Escriba un número."));
+    }
+    try { <CIERRA_CORCHETE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <ABRE_CORCHETE> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta el segundo '[' para las columnas.", "Agregue \"[\"."));
+    }
+    try { <NUMERO> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Tamaño de columna inválido. Se esperaba un número.", "Escriba un número."));
+    }
+    try { <CIERRA_CORCHETE> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { <ASIGNAR> } catch (ParseException e) { registrarErrorSintactico(e); }
+    try { Valor() } catch (ParseException e) { registrarErrorSintactico(e); recuperarValor(); }
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final de la declaración de la Matriz.", "Agregue \";\"."));
+    }
+    { if (id != null) declararVariable(id.image, "Matriz", id, false); }
+}
+
+void IncrementoDecrementoSentencia():
+{
+    Token id;
+    Token op;
+    Simbolo sim = null;
+}
+{
+    id = <IDENTIFICADOR>
+    { sim = verificarVariable(id); }
+    ( op = <INCREMENTO> | op = <DECREMENTO> )
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) después del operador '" + op.image + "'.", "Agregue \";\"."));
+    }
+    {
+        if (sim != null && !sim.tipo.equals("Int") && !sim.tipo.equals("Float") && !sim.tipo.equals("Double"))
+            registrarErrorSemantico(id, "El operador '" + op.image + "' solo se puede usar con variables numéricas.", "Use una variable de tipo Int, Float o Double.");
+    }
+}
+
+void BreakSentencia(): { Token tTypo = null; }
+{
+    ( <BREAK> | tTypo=<TYPO_BREAK> { registrarErrorSemantico(tTypo, "Palabra reservada mal escrita: '" + tTypo.image + "'.", "Reemplazar con 'break'."); } )
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) después de 'break'.", "Agregue \";\"."));
+    }
+}
+
+void ContinueSentencia():{}
+{
+    <CONTINUE>
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) después de 'continue'.", "Agregue \";\"."));
+    }
+}
+
+void ReturnSentencia():
+{
+    String tipoRetorno = "Void";
+}
+{
+    <RETURN>
+    [ tipoRetorno = Expresion() ]
+    try { <FIN_LINEA> } catch (ParseException e) {
+        Token t = getToken(1);
+        errores.add(new ErrorInfo(t.beginLine, t.beginColumn, "SINTÁCTICO", "Falta punto y coma (;) al final del 'return'.", "Agregue \";\"."));
+    }
+}
+
+String Expresion():
+{
+    String tipoActual = "Desconocido";
+    String tipoSiguiente = "Desconocido";
+    Token opToken;
+    String tmpIzq = "";
+}
+{
+    tipoActual = Termino()
+    { tmpIzq = gen.ultimoTemp(); }
+    (
+        opToken = Operador()
+        tipoSiguiente = Termino()
+        {
+            tipoActual = inferirTipoOperaciones(tipoActual, tipoSiguiente, opToken);
+            String tmpDer = gen.ultimoTemp();
+            String tmpRes = gen.nuevoTemp();
+            gen.emitir(opToken.image, tmpIzq, tmpDer, tmpRes);
+            tmpIzq = tmpRes;
+        }
+    )*
+    { return tipoActual; }
+}
+
+Token Operador(): { Token t; }
+{
+    ( t=<SUMA> | t=<RESTA> | t=<MULTIPLICACION> | t=<DIVISION> | t=<MODULO> | t=<POTENCIA>
+    | t=<MAYOR> | t=<MENOR> | t=<MAYOR_IGUAL> | t=<MENOR_IGUAL> | t=<IGUAL_QUE> | t=<DIFERENTE>
+    | t=<AND> | t=<OR> | t=<AND_LOGICO> | t=<OR_LOGICO> | t=<NOT_LOGICO> )
+    { return t; }
+}
+
+String Termino():
+{
+    Token t;
+    String tipoInterno = "Desconocido";
+    boolean esArreglo = false;
+    String tipoIndice1 = "Desconocido";
+    String tipoIndice2 = "Desconocido";
+    List<String> tiposArgs = new ArrayList<>();
+}
+{
+      t=<NUMERO>
+      {
+          String tmp = gen.nuevoTemp();
+          gen.emitir(":=", t.image, null, tmp);
+          return (t.image.contains(".")) ? "Float" : "Int";
+      }
+    | LOOKAHEAD(2)
+      t=<IDENTIFICADOR> <ABRE_PARENTESIS> [ tiposArgs = Argumentos() ] <CIERRA_PARENTESIS>
+      {
+          String tipoRet = "Desconocido";
+          if (!tablaFunciones.containsKey(t.image)) {
+              registrarErrorSemantico(t, "La función '" + t.image + "' no ha sido declarada.", "Declare la función antes de llamarla.");
+          } else {
+              tipoRet = tablaFunciones.get(t.image).tipoRetorno;
+              String tmp = gen.nuevoTemp();
+              gen.emitir("CALL", t.image, String.valueOf(tiposArgs.size()), tmp);
+          }
+          return tipoRet;
+      }
+    | t=<IDENTIFICADOR>
+      (
+          <ABRE_CORCHETE> tipoIndice1 = Expresion() <CIERRA_CORCHETE> { esArreglo = true; }
+          [ <ABRE_CORCHETE> tipoIndice2 = Expresion() <CIERRA_CORCHETE> ]
+      )?
+      {
+          Simbolo sim = verificarVariable(t);
+          if (sim == null) return "Desconocido";
+          if (esArreglo) {
+              if (!tipoIndice1.equals("Int") && !tipoIndice1.equals("Desconocido"))
+                  registrarErrorSemantico(t, "El índice debe ser 'Int'.", "Use un número entero.");
+              return sim.tipo;
+          }
+          String tmp = gen.nuevoTemp();
+          gen.emitir(":=", t.image, null, tmp);
+          return sim.tipo;
+      }
+    | t="true"
+      {
+          String tmp = gen.nuevoTemp();
+          gen.emitir(":=", "true", null, tmp);
+          return "Boolean";
+      }
+    | t="false"
+      {
+          String tmp = gen.nuevoTemp();
+          gen.emitir(":=", "false", null, tmp);
+          return "Boolean";
+      }
+    | <ABRE_PARENTESIS> tipoInterno = Expresion() <CIERRA_PARENTESIS>
+      { return tipoInterno; }
+    | t=<CADENA>
+      {
+          String tmp = gen.nuevoTemp();
+          gen.emitir(":=", t.image, null, tmp);
+          return "String";
+      }
+    | t=<CADENA_NO_CERRADA>
+      {
+          errores.add(new ErrorInfo(t.beginLine, t.endColumn, "LÉXICO", "Cadena sin cerrar en asignación/valor."));
+          return "String";
+      }
+}
+
+void ArrayInit():{}
+{
+    <ABRE_CORCHETE>
+    [ Valor() ( <SEPARADOR> Valor() )* ]
+    <CIERRA_CORCHETE>
+}
+
+void Funcion():
+{
+    Token id;
+    String tipoRetorno = "Void";
+    List<String> tiposParams = new ArrayList<>();
+}
+{
+    "func" id = <IDENTIFICADOR> <ABRE_PARENTESIS>
+    { entrarBloque(); }
+    [ tiposParams = Parametros() ]
+    <CIERRA_PARENTESIS>
+    [ ":" tipoRetorno = Tipo() ]
+    {
+        if (tablaFunciones.containsKey(id.image))
+            registrarErrorSemantico(id, "La función '" + id.image + "' ya existe.", "Cambie el nombre de la función.");
+        else
+            tablaFunciones.put(id.image, new FuncionInfo(id.image, tipoRetorno, tiposParams));
+    }
+    <INICIO_BLOQUE>
+    Bloque()
+    <FIN_BLOQUE>
+    { salirBloque(); }
+}
+
+List<String> Parametros():
+{
+    List<String> tipos = new ArrayList<>();
+    String tipoActual;
+}
+{
+    tipoActual = Parametro() { tipos.add(tipoActual); }
+    ( <SEPARADOR> tipoActual = Parametro() { tipos.add(tipoActual); } )*
+    { return tipos; }
+}
+
+String Parametro():{ String tipoStr; Token id; }
+{
+    tipoStr = Tipo()
+    id = <IDENTIFICADOR>
+    {
+        declararVariable(id.image, tipoStr, id, false);
+        return tipoStr;
+    }
+}
+
+void LlamadaFuncion():
+{
+    Token id;
+    List<String> tiposArgs = new ArrayList<>();
+}
+{
+    id = <IDENTIFICADOR> <ABRE_PARENTESIS> [ tiposArgs = Argumentos() ] <CIERRA_PARENTESIS> <FIN_LINEA>
+    {
+        if (!tablaFunciones.containsKey(id.image)) {
+            registrarErrorSemantico(id, "La función '" + id.image + "' no ha sido declarada.", "Declare la función antes de llamarla.");
+        } else {
+            FuncionInfo info = tablaFunciones.get(id.image);
+            if (info.tiposParametros.size() != tiposArgs.size()) {
+                registrarErrorSemantico(id, "La función '" + id.image + "' espera " + info.tiposParametros.size() + " argumentos, pero se enviaron " + tiposArgs.size() + ".", "Ajuste la cantidad de argumentos.");
+            } else {
+                for (int i = 0; i < tiposArgs.size(); i++) {
+                    if (!sonTiposCompatibles(info.tiposParametros.get(i), tiposArgs.get(i))) {
+                        registrarErrorSemantico(id, "El argumento " + (i+1) + " debe ser '" + info.tiposParametros.get(i) + "', se recibió '" + tiposArgs.get(i) + "'.", "Cambie el tipo del argumento.");
+                    }
+                }
+            }
+        }
+    }
+}
+
+List<String> Argumentos():
+{
+    List<String> tiposArgs = new ArrayList<>();
+    String tipoActual;
+}
+{
+    tipoActual = Expresion() { tiposArgs.add(tipoActual); }
+    ( <SEPARADOR> tipoActual = Expresion() { tiposArgs.add(tipoActual); } )*
+    { return tiposArgs; }
+}
+
+/* ===========================================================
+   ANALIZADOR LÉXICO
+   =========================================================== */
+
+TOKEN :
+{
+      <BEGIN : "Begin">
+    | <END   : "End">
+    | <IF    : "if">
+    | <ELSE  : "else">
+    | <FOR   : "for">
+    | <WHILE : "while">
+    | <DO    : "do">
+    | <SWITCH: "switch">
+    | <CASE  : "case">
+    | <TK_DEFAULT : "default">
+    | <CONST : "const">
+    | <RETURN : "return">
+    | <BREAK : "break">
+    | <CONTINUE : "continue">
+    | <NULL  : "null">
+
+    | <INT    : "Int">
+    | <STRING : "String">
+    | <DOUBLE : "Double">
+    | <FLOAT  : "Float">
+    | <BOOLEAN: "Boolean">
+
+    | <LEER    : "Leer">
+    | <ESCRIBIR: "Escribir">
+    | <MOSTRAR : "Mostrar">
+
+    | <VECTOR : "Vector">
+    | <MATRIZ : "Matriz">
+
+    | <SUMA          : "+">
+    | <RESTA         : "-">
+    | <MULTIPLICACION: "*">
+    | <DIVISION      : "/">
+    | <AND : "AND">
+    | <OR  : "OR">
+
+    | <MAYOR_IGUAL : ">=">
+    | <MENOR_IGUAL : "<=">
+    | <MAYOR       : ">">
+    | <MENOR       : "<">
+    | <IGUAL_QUE   : "==">
+    | <DIFERENTE   : "=/=">
+    | <AND_LOGICO  : "&&">
+    | <OR_LOGICO   : "||">
+    | <NOT_LOGICO  : "!">
+
+    | <MODULO    : "%">
+    | <POTENCIA  : "**">
+    | <INCREMENTO: "++">
+    | <DECREMENTO: "--">
+
+    | <ASIGNAR   : "=">
+    | <SUMA_ASIG : "+=">
+    | <RESTA_ASIG: "-=">
+    | <MULT_ASIG : "*=">
+    | <DIV_ASIG  : "/=">
+    | <MOD_ASIG  : "%=">
+
+    | <ABRE_PARENTESIS  : "(">
+    | <CIERRA_PARENTESIS: ")">
+    | <ABRE_CORCHETE    : "[">
+    | <CIERRA_CORCHETE  : "]">
+    | <INICIO_BLOQUE    : "{">
+    | <FIN_BLOQUE       : "}">
+    | <FIN_LINEA        : ";">
+    | <SEPARADOR        : ",">
+    | <PUNTO            : ".">
+
+    | <NUMERO : (["0"-"9"])+ ( "." (["0"-"9"])+ )? >
+
+    | <TYPO_SWITCH : "suich" | "swich" | "swhitc" | "switc">
+    | <TYPO_CASE   : "kase"  | "cais"  | "casee"  | "ceis">
+    | <TYPO_WHILE  : "wile"  | "whil"  | "guail"  | "waile">
+    | <TYPO_BREAK  : "brake" | "breik" | "breic"  | "breake">
+
+    | <IDENTIFICADOR : (["a"-"z","A"-"Z"])(["a"-"z","A"-"Z","0"-"9"])* >
+
+    | <CADENA           : "\"" (~["\"", "\n", "\r"])* "\"">
+    | <CADENA_NO_CERRADA: "\"" (~["\"", "\n", "\r"])*>
+}
+
+SKIP :
+{
+    " " | "\t" | "\r" | "\n"
+  | <COMENT_LINEA  : "//" (~["\n"])* ("\n" | "\r\n" | "\r")>
+  | <COMENT_BLOQUE : "/*" (~["*"])* "*" (~["/"])* "/">
+  | <CARACTER_INVALIDO : ~[]>
+}

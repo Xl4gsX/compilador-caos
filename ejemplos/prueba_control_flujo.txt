@@ -1,0 +1,69 @@
+Begin
+
+    Mostrar("=== PRUEBA 1: WHILE ===");
+    Int i = 0;
+    while(i < 3){
+        Mostrar("while i = ", i);
+        i = i + 1;
+    }
+
+    Mostrar("=== PRUEBA 2: DO-WHILE ===");
+    i = 0;
+    do {
+        Mostrar("do-while i = ", i);
+        i = i + 1;
+    } while(i < 3);
+
+    Mostrar("=== PRUEBA 3: FOR ===");
+    for(Int j = 0; j < 3; j++){
+        Mostrar("for j = ", j);
+    }
+
+    Mostrar("=== PRUEBA 4: IF/ELSE ===");
+    Int num = 0;
+    Mostrar("Ingresa un numero: ");
+    Leer(num);
+    if(num > 0){
+        Mostrar("Positivo");
+    } else {
+        if(num < 0){
+            Mostrar("Negativo");
+        } else {
+            Mostrar("Cero");
+        }
+    }
+
+    Mostrar("=== PRUEBA 5: OPERACIONES ===");
+    Int a = 0;
+    Int b = 0;
+    Mostrar("Ingresa a: ");
+    Leer(a);
+    Mostrar("Ingresa b: ");
+    Leer(b);
+    Int suma = a + b;
+    Int resta = a - b;
+    Int producto = a * b;
+    Mostrar("Suma: ", suma);
+    Mostrar("Resta: ", resta);
+    Mostrar("Producto: ", producto);
+
+    Mostrar("=== PRUEBA 6: SWITCH ===");
+    Int opcion = 0;
+    Mostrar("Elige 1, 2 o 3: ");
+    Leer(opcion);
+    switch(opcion){
+        case 1:
+            Mostrar("Elegiste UNO");
+            break;
+        case 2:
+            Mostrar("Elegiste DOS");
+            break;
+        case 3:
+            Mostrar("Elegiste TRES");
+            break;
+        default:
+            Mostrar("Opcion invalida");
+            break;
+    }
+
+End;

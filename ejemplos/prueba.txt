@@ -1,0 +1,19 @@
+Begin
+	Int a = 0;
+	Int b = 0;
+	Int suma = 0;
+
+	Mostrar("Ingresa el valor de a: ");
+	Leer(a);
+	Mostrar("Ingresa el valor de b: ");
+	Leer(b);
+	
+	suma = a + b;
+	Mostrar("La suma de los valores ", a, " + ", b, "es: ", suma);
+
+	while(suma <= 10){
+	Mostrar("Funciona");
+	Mostrar(suma);
+}
+
+End;
